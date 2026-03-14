@@ -1,0 +1,186 @@
+module Test.ColorArea exposing (main)
+
+import ColorUi.ColorArea as ColorArea
+import ColorUi.Internal.Channel as Channel exposing (Channel(..))
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "ColorUi.ColorArea"
+        [ initTests
+        , updateTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleConfig : ColorArea.Config
+sampleConfig =
+    { id = "test-area"
+    , xChannel = Saturation
+    , yChannel = Lightness
+    , color = { red = 1.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+    , disabled = False
+    , areaWidth = 200.0
+    , areaHeight = 200.0
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init xValue 0.5 returns 0.5" <| \_ ->
+            Expect.equal (ColorArea.xValue (ColorArea.init { xValue = 0.5, yValue = 0.3 })) 0.5
+        , test "init yValue 0.3 returns 0.3" <| \_ ->
+            Expect.equal (ColorArea.yValue (ColorArea.init { xValue = 0.5, yValue = 0.3 })) 0.3
+        , test "init isDragging is False" <| \_ ->
+            Expect.equal (ColorArea.isDragging (ColorArea.init { xValue = 0.5, yValue = 0.3 })) False
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "StartDrag sets isDragging" <| \_ ->
+            let
+                ( state, _ ) = ColorArea.update sampleConfig (ColorArea.StartDrag 100.0 100.0) (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.equal (ColorArea.isDragging state) True
+        , test "StopDrag clears isDragging" <| \_ ->
+            let
+                ( dragState, _ ) = ColorArea.update sampleConfig (ColorArea.StartDrag 100.0 100.0) (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+                ( state, _ ) = ColorArea.update sampleConfig ColorArea.StopDrag dragState
+            in
+            Expect.equal (ColorArea.isDragging state) False
+        , test "UpdatePosition sets both values" <| \_ ->
+            let
+                ( state, _ ) = ColorArea.update sampleConfig (ColorArea.UpdatePosition 0.8 0.6) (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.equal ( ColorArea.xValue state, ColorArea.yValue state ) ( 0.8, 0.6 )
+        , test "UpdatePosition clamps x to max" <| \_ ->
+            let
+                ( state, _ ) = ColorArea.update sampleConfig (ColorArea.UpdatePosition 2.0 0.5) (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.equal (ColorArea.xValue state) 1.0
+        , test "UpdatePosition clamps y to min" <| \_ ->
+            let
+                ( state, _ ) = ColorArea.update sampleConfig (ColorArea.UpdatePosition 0.5 -1.0) (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.equal (ColorArea.yValue state) 0.0
+        , test "UpdatePosition produces PositionChanged" <| \_ ->
+            let
+                ( _, outMsg ) = ColorArea.update sampleConfig (ColorArea.UpdatePosition 0.8 0.6) (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.equal outMsg (Just (ColorArea.PositionChanged { x = 0.8, y = 0.6 }))
+        , test "IncrementX increases x" <| \_ ->
+            let
+                ( state, _ ) = ColorArea.update sampleConfig ColorArea.IncrementX (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.equal (ColorArea.xValue state > 0.5) True
+        , test "DecrementX decreases x" <| \_ ->
+            let
+                ( state, _ ) = ColorArea.update sampleConfig ColorArea.DecrementX (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.equal (ColorArea.xValue state < 0.5) True
+        , test "IncrementY increases y" <| \_ ->
+            let
+                ( state, _ ) = ColorArea.update sampleConfig ColorArea.IncrementY (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.equal (ColorArea.yValue state > 0.5) True
+        , test "DecrementY decreases y" <| \_ ->
+            let
+                ( state, _ ) = ColorArea.update sampleConfig ColorArea.DecrementY (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.equal (ColorArea.yValue state < 0.5) True
+        , test "IncrementX produces PositionChanged" <| \_ ->
+            let
+                ( _, outMsg ) = ColorArea.update sampleConfig ColorArea.IncrementX (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.notEqual outMsg Nothing
+        , test "StartDrag produces Nothing" <| \_ ->
+            let
+                ( _, outMsg ) = ColorArea.update sampleConfig (ColorArea.StartDrag 100.0 100.0) (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.equal outMsg Nothing
+        , test "IncrementX preserves y" <| \_ ->
+            let
+                ( state, _ ) = ColorArea.update sampleConfig ColorArea.IncrementX (ColorArea.init { xValue = 0.5, yValue = 0.3 })
+            in
+            Expect.equal (ColorArea.yValue state) 0.3
+        , test "IncrementY preserves x" <| \_ ->
+            let
+                ( state, _ ) = ColorArea.update sampleConfig ColorArea.IncrementY (ColorArea.init { xValue = 0.3, yValue = 0.5 })
+            in
+            Expect.equal (ColorArea.xValue state) 0.3
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "xValue returns initial x" <| \_ ->
+            Expect.equal (ColorArea.xValue (ColorArea.init { xValue = 0.7, yValue = 0.2 })) 0.7
+        , test "yValue returns initial y" <| \_ ->
+            Expect.equal (ColorArea.yValue (ColorArea.init { xValue = 0.7, yValue = 0.2 })) 0.2
+        ]
+
+
+sampleViewCfg : ColorArea.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , renderArea = \attrs child -> Html.div attrs [ child ]
+    , renderThumb = \attrs -> Html.div attrs []
+    }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view renders" <| \_ ->
+            let
+                _ = ColorArea.view sampleConfig sampleViewCfg (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.pass
+        , test "view renders disabled" <| \_ ->
+            let
+                disabledConfig = { sampleConfig | disabled = True }
+                _ = ColorArea.view disabledConfig sampleViewCfg (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static" <| \_ ->
+            let
+                _ = ColorArea.simple "area-1" Saturation Lightness [] (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.pass
+        , test "simple with onMsg renders" <| \_ ->
+            let
+                _ = ColorArea.simple "area-1" Saturation Lightness
+                        [ ColorArea.simpleOnMsg identity
+                        , ColorArea.simpleColor { red = 1.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+                        ]
+                        (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.pass
+        , test "simple with disabled" <| \_ ->
+            let
+                _ = ColorArea.simple "area-1" Saturation Lightness
+                        [ ColorArea.simpleDisabled ]
+                        (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.pass
+        , test "simple with RGB channels" <| \_ ->
+            let
+                _ = ColorArea.simple "area-rgb" Red Green [] (ColorArea.init { xValue = 0.5, yValue = 0.5 })
+            in
+            Expect.pass
+        ]

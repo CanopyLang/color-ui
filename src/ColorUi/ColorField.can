@@ -1,0 +1,475 @@
+module ColorUi.ColorField exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig, ColorFormat(..)
+    , init, update, view
+    , inputValue, isEditing
+    , SimpleAttribute
+    , simple
+    , simpleColor, simpleOnMsg, simpleFormat
+    , simpleRenderInput, simpleRenderPreview
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible text input for hex/rgb/hsl color strings.
+
+Provides a text field that accepts color values in various formats
+and validates them on submit. Supports preview rendering and format
+switching between Hex, RGB, and HSL notations.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig, ColorFormat
+
+# TEA
+@docs init, update, view
+
+# Queries
+@docs inputValue, isEditing
+
+# Builder API
+@docs SimpleAttribute, simple, simpleColor, simpleOnMsg, simpleFormat
+@docs simpleRenderInput, simpleRenderPreview, simpleHtmlAttributes
+-}
+
+import Basics exposing (..)
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import ColorUi.Internal.Channel as Channel exposing (Color)
+import List
+import Maybe exposing (Maybe(..))
+import String
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { inputValue : String
+    , isEditing : Bool
+    }
+
+
+{-| Internal messages for the color field. Delegate to `update`. -}
+type Msg
+    = SetInput String
+    | Submit
+    | Cancel
+    | Focus
+    | Blur
+
+
+{-| Events communicated to the parent on successful parse or error. -}
+type OutMsg
+    = ColorChanged Color
+    | InputInvalid String
+
+
+{-| Supported color input formats. -}
+type ColorFormat
+    = Hex
+    | Rgb
+    | Hsl
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , label : String
+    , color : Color
+    , format : ColorFormat
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , renderInput : List (Html.Attribute msg) -> Html.Html msg
+    , renderPreview : Maybe (Color -> List (Html.Attribute msg) -> Html.Html msg)
+    }
+
+
+-- INIT
+
+
+{-| Initialize field state. The input value is formatted from the
+given color using the specified format. -}
+init : { color : Color, format : ColorFormat } -> State
+init cfg =
+    State
+        { inputValue = formatColor cfg.format cfg.color
+        , isEditing = False
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the user submits a valid or invalid color string. -}
+update : Config -> Msg -> State -> ( State, Maybe OutMsg )
+update config msg (State state) =
+    case msg of
+        SetInput str ->
+            ( State { state | inputValue = str }, Nothing )
+
+        Submit ->
+            let
+                parsed = parseInput config.format state.inputValue
+            in
+            case parsed of
+                Just color ->
+                    ( State { state | inputValue = formatColor config.format color, isEditing = False }
+                    , Just (ColorChanged color)
+                    )
+
+                Nothing ->
+                    ( State state
+                    , Just (InputInvalid state.inputValue)
+                    )
+
+        Cancel ->
+            ( State { state | inputValue = formatColor config.format config.color, isEditing = False }
+            , Nothing
+            )
+
+        Focus ->
+            ( State { state | isEditing = True }, Nothing )
+
+        Blur ->
+            let
+                parsed = parseInput config.format state.inputValue
+            in
+            case parsed of
+                Just color ->
+                    ( State { state | inputValue = formatColor config.format color, isEditing = False }
+                    , Just (ColorChanged color)
+                    )
+
+                Nothing ->
+                    ( State { state | inputValue = formatColor config.format config.color, isEditing = False }
+                    , Nothing
+                    )
+
+
+-- QUERIES
+
+
+{-| Get the current input value string. -}
+inputValue : State -> String
+inputValue (State state) =
+    state.inputValue
+
+
+{-| Whether the field is currently being edited. -}
+isEditing : State -> Bool
+isEditing (State state) =
+    state.isEditing
+
+
+-- VIEW
+
+
+{-| Render the color field with label, input, and optional preview. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        inputAttrs =
+            [ Attr.id config.id
+            , Attr.type_ "text"
+            , Attr.value state.inputValue
+            , Attr.attribute "aria-label" config.label
+            , Events.onInput (\s -> viewCfg.toMsg (SetInput s))
+            , Events.onFocus (viewCfg.toMsg Focus)
+            , Events.onBlur (viewCfg.toMsg Blur)
+            , fieldKeyDown viewCfg
+            ]
+
+        previewHtml =
+            case viewCfg.renderPreview of
+                Just renderFn ->
+                    [ renderFn config.color
+                        [ Attr.style "display" "inline-block"
+                        , Attr.style "width" "24px"
+                        , Attr.style "height" "24px"
+                        , Attr.style "background-color" (Channel.colorToCssRgba config.color)
+                        , Attr.style "border-radius" "4px"
+                        , Attr.style "border" "1px solid rgba(0,0,0,0.1)"
+                        ]
+                    ]
+
+                Nothing ->
+                    []
+    in
+    Html.div []
+        ([ Html.label [ Attr.for config.id ] [ Html.text config.label ]
+         , viewCfg.renderInput inputAttrs
+         ]
+            ++ previewHtml
+        )
+
+
+fieldKeyDown : ViewConfig msg -> Html.Attribute msg
+fieldKeyDown viewCfg =
+    Events.on "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen (matchFieldKey viewCfg.toMsg)
+        )
+
+
+matchFieldKey : (Msg -> msg) -> Int -> Decode.Decoder msg
+matchFieldKey toMsg keyCode =
+    if keyCode == 13 then
+        Decode.succeed (toMsg Submit)
+    else if keyCode == 27 then
+        Decode.succeed (toMsg Cancel)
+    else
+        Decode.fail "No matching key"
+
+
+-- FORMAT / PARSE
+
+
+{-| Format a color into the string representation for the given format. -}
+formatColor : ColorFormat -> Color -> String
+formatColor format color =
+    case format of
+        Hex ->
+            Channel.colorToHex color
+
+        Rgb ->
+            let
+                r = String.fromInt (Basics.round (color.red * 255.0))
+                g = String.fromInt (Basics.round (color.green * 255.0))
+                b = String.fromInt (Basics.round (color.blue * 255.0))
+            in
+            "rgb(" ++ r ++ ", " ++ g ++ ", " ++ b ++ ")"
+
+        Hsl ->
+            let
+                hslC = Channel.rgbToHsl color
+                h = String.fromInt (Basics.round hslC.hue)
+                s = String.fromInt (Basics.round (hslC.saturation * 100.0))
+                l = String.fromInt (Basics.round (hslC.lightness * 100.0))
+            in
+            "hsl(" ++ h ++ ", " ++ s ++ "%, " ++ l ++ "%)"
+
+
+{-| Parse a color string in the given format. Falls back to hex parsing
+for all formats since hex is commonly entered regardless of mode. -}
+parseInput : ColorFormat -> String -> Maybe Color
+parseInput format str =
+    case format of
+        Hex ->
+            Channel.hexToColor (String.trim str)
+
+        Rgb ->
+            parseRgbString (String.trim str)
+                |> orElse (\_ -> Channel.hexToColor (String.trim str))
+
+        Hsl ->
+            parseHslString (String.trim str)
+                |> orElse (\_ -> Channel.hexToColor (String.trim str))
+
+
+{-| Try an alternative if the first result is Nothing. -}
+orElse : (() -> Maybe a) -> Maybe a -> Maybe a
+orElse fallback primary =
+    case primary of
+        Just val ->
+            Just val
+
+        Nothing ->
+            fallback ()
+
+
+{-| Parse an "rgb(R, G, B)" string where R, G, B are 0-255 integers. -}
+parseRgbString : String -> Maybe Color
+parseRgbString str =
+    let
+        inner =
+            str
+                |> String.replace "rgb(" ""
+                |> String.replace ")" ""
+                |> String.trim
+
+        parts =
+            String.split "," inner
+                |> List.map String.trim
+                |> List.filterMap String.toInt
+    in
+    case parts of
+        [ r, g, b ] ->
+            if r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255 then
+                Just
+                    { red = toFloat r / 255.0
+                    , green = toFloat g / 255.0
+                    , blue = toFloat b / 255.0
+                    , alpha = 1.0
+                    }
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+{-| Parse an "hsl(H, S%, L%)" string where H is 0-360, S and L are 0-100. -}
+parseHslString : String -> Maybe Color
+parseHslString str =
+    let
+        inner =
+            str
+                |> String.replace "hsl(" ""
+                |> String.replace ")" ""
+                |> String.replace "%" ""
+                |> String.trim
+
+        parts =
+            String.split "," inner
+                |> List.map String.trim
+                |> List.filterMap String.toInt
+    in
+    case parts of
+        [ h, s, l ] ->
+            if h >= 0 && h <= 360 && s >= 0 && s <= 100 && l >= 0 && l <= 100 then
+                Just
+                    (Channel.hslToRgb
+                        { hue = toFloat h
+                        , saturation = toFloat s / 100.0
+                        , lightness = toFloat l / 100.0
+                        , alpha = 1.0
+                        }
+                    )
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple color field builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (FieldBuilder msg -> FieldBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias FieldBuilder msg =
+    { id : String
+    , label : String
+    , color : Color
+    , format : ColorFormat
+    , toMsg : Maybe (Msg -> msg)
+    , renderInput : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , renderPreview : Maybe (Color -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a color field with sensible defaults. Positional arguments
+are the component `id` and the `label`. -}
+simple : String -> String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id label attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , label = label
+            , color = Channel.defaultColor
+            , format = Hex
+            , toMsg = Nothing
+            , renderInput = Nothing
+            , renderPreview = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        inputRenderer =
+            Maybe.withDefault defaultRenderInput builder.renderInput
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , label = builder.label
+                    , color = builder.color
+                    , format = builder.format
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , renderInput = inputRenderer
+                    , renderPreview = builder.renderPreview
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            let
+                (State stateRec) = state
+            in
+            Html.div builder.htmlAttributes
+                [ Html.label [ Attr.for builder.id ] [ Html.text builder.label ]
+                , inputRenderer
+                    [ Attr.id builder.id
+                    , Attr.type_ "text"
+                    , Attr.value stateRec.inputValue
+                    , Attr.attribute "aria-label" builder.label
+                    ]
+                ]
+
+
+{-| Default input renderer: a standard text input. -}
+defaultRenderInput : List (Html.Attribute msg) -> Html.Html msg
+defaultRenderInput attrs =
+    Html.input attrs []
+
+
+{-| Set the color context for the field. -}
+simpleColor : Color -> SimpleAttribute msg
+simpleColor c =
+    SimpleAttribute (\b -> { b | color = c })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Set the color format (Hex, Rgb, or Hsl). -}
+simpleFormat : ColorFormat -> SimpleAttribute msg
+simpleFormat fmt =
+    SimpleAttribute (\b -> { b | format = fmt })
+
+
+{-| Override the input renderer. -}
+simpleRenderInput : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderInput fn =
+    SimpleAttribute (\b -> { b | renderInput = Just fn })
+
+
+{-| Provide a preview renderer that shows the current color. -}
+simpleRenderPreview : (Color -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderPreview fn =
+    SimpleAttribute (\b -> { b | renderPreview = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

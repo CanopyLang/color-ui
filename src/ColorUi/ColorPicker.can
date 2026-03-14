@@ -1,0 +1,644 @@
+module ColorUi.ColorPicker exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view, subscriptions
+    , color, areaState, hueSliderState, alphaSliderState, fieldState
+    , SimpleAttribute
+    , simple
+    , simpleShowAlpha, simpleShowField
+    , simpleColor, simpleOnMsg
+    , simpleHtmlAttributes
+    )
+
+{-| Full composite color picker combining a 2D saturation/lightness area,
+hue slider, optional alpha slider, color swatch preview, and optional
+hex/rgb/hsl text field.
+
+Orchestrates child components (ColorArea, ColorSlider, ColorField) and
+synthesizes their OutMsg values into a single `ColorChanged` event.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view, subscriptions
+
+# Queries
+@docs color, areaState, hueSliderState, alphaSliderState, fieldState
+
+# Builder API
+@docs SimpleAttribute, simple
+@docs simpleShowAlpha, simpleShowField, simpleColor, simpleOnMsg
+@docs simpleHtmlAttributes
+-}
+
+import Basics exposing (..)
+import Html
+import Html.Attributes as Attr
+import ColorUi.Internal.Channel as Channel exposing (Channel(..), Color)
+import ColorUi.ColorArea as ColorArea
+import ColorUi.ColorSlider as ColorSlider
+import ColorUi.ColorField as ColorField
+import ColorUi.ColorSwatch as ColorSwatch
+import List
+import Maybe exposing (Maybe(..))
+import String
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { color : Color
+    , areaState : ColorArea.State
+    , hueSliderState : ColorSlider.State
+    , alphaSliderState : ColorSlider.State
+    , fieldState : ColorField.State
+    , showAlpha : Bool
+    , showField : Bool
+    }
+
+
+{-| Internal messages for the color picker. Delegate to `update`. -}
+type Msg
+    = AreaMsg ColorArea.Msg
+    | HueSliderMsg ColorSlider.Msg
+    | AlphaSliderMsg ColorSlider.Msg
+    | FieldMsg ColorField.Msg
+    | SetColor Color
+
+
+{-| Events communicated to the parent when the selected color changes. -}
+type OutMsg
+    = ColorChanged Color
+
+
+{-| Component configuration. -}
+type alias Config =
+    { id : String
+    , showAlpha : Bool
+    , showField : Bool
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML for each sub-component section. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , renderContainer : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+    , renderArea : List (Html.Attribute msg) -> Html.Html msg -> Html.Html msg
+    , renderHueSlider : { gradient : String } -> List (Html.Attribute msg) -> Html.Html msg
+    , renderAlphaSlider : { gradient : String } -> List (Html.Attribute msg) -> Html.Html msg
+    , renderSwatch : { color : Color } -> List (Html.Attribute msg) -> Html.Html msg
+    , renderField : List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize picker state with the given color. Derives initial child
+component states from the color's channel values. -}
+init : { color : Color } -> State
+init cfg =
+    let
+        hslC = Channel.rgbToHsl cfg.color
+    in
+    State
+        { color = cfg.color
+        , areaState = ColorArea.init { xValue = hslC.saturation, yValue = hslC.lightness }
+        , hueSliderState = ColorSlider.init { channelValue = hslC.hue }
+        , alphaSliderState = ColorSlider.init { channelValue = cfg.color.alpha }
+        , fieldState = ColorField.init { color = cfg.color, format = ColorField.Hex }
+        , showAlpha = True
+        , showField = True
+        }
+
+
+-- UPDATE
+
+
+{-| Process an internal message by delegating to the appropriate child
+component and synthesizing color changes. Returns updated state and an
+optional OutMsg when the overall color changes. -}
+update : Config -> Msg -> State -> ( State, Maybe OutMsg )
+update config msg (State state) =
+    case msg of
+        AreaMsg areaMsg ->
+            let
+                areaConfig =
+                    { id = config.id ++ "-area"
+                    , xChannel = Saturation
+                    , yChannel = Lightness
+                    , color = state.color
+                    , disabled = False
+                    , areaWidth = 200.0
+                    , areaHeight = 200.0
+                    }
+
+                ( newAreaState, outMsg ) = ColorArea.update areaConfig areaMsg state.areaState
+            in
+            case outMsg of
+                Just (ColorArea.PositionChanged pos) ->
+                    let
+                        newColor =
+                            state.color
+                                |> Channel.setChannel Saturation pos.x
+                                |> Channel.setChannel Lightness pos.y
+
+                        newFieldState = ColorField.init { color = newColor, format = ColorField.Hex }
+                    in
+                    ( State { state | areaState = newAreaState, color = newColor, fieldState = newFieldState }
+                    , Just (ColorChanged newColor)
+                    )
+
+                Nothing ->
+                    ( State { state | areaState = newAreaState }, Nothing )
+
+        HueSliderMsg sliderMsg ->
+            let
+                sliderConfig =
+                    { id = config.id ++ "-hue"
+                    , channel = Hue
+                    , color = state.color
+                    , disabled = False
+                    , trackWidth = 200.0
+                    }
+
+                ( newSliderState, outMsg ) = ColorSlider.update sliderConfig sliderMsg state.hueSliderState
+            in
+            case outMsg of
+                Just (ColorSlider.ValueChanged val) ->
+                    let
+                        newColor = Channel.setChannel Hue val state.color
+                        newFieldState = ColorField.init { color = newColor, format = ColorField.Hex }
+                    in
+                    ( State { state | hueSliderState = newSliderState, color = newColor, fieldState = newFieldState }
+                    , Just (ColorChanged newColor)
+                    )
+
+                Nothing ->
+                    ( State { state | hueSliderState = newSliderState }, Nothing )
+
+        AlphaSliderMsg sliderMsg ->
+            let
+                sliderConfig =
+                    { id = config.id ++ "-alpha"
+                    , channel = Alpha
+                    , color = state.color
+                    , disabled = False
+                    , trackWidth = 200.0
+                    }
+
+                ( newSliderState, outMsg ) = ColorSlider.update sliderConfig sliderMsg state.alphaSliderState
+            in
+            case outMsg of
+                Just (ColorSlider.ValueChanged val) ->
+                    let
+                        newColor = Channel.setChannel Alpha val state.color
+                        newFieldState = ColorField.init { color = newColor, format = ColorField.Hex }
+                    in
+                    ( State { state | alphaSliderState = newSliderState, color = newColor, fieldState = newFieldState }
+                    , Just (ColorChanged newColor)
+                    )
+
+                Nothing ->
+                    ( State { state | alphaSliderState = newSliderState }, Nothing )
+
+        FieldMsg fieldMsg ->
+            let
+                fieldConfig =
+                    { id = config.id ++ "-field"
+                    , label = "Color"
+                    , color = state.color
+                    , format = ColorField.Hex
+                    }
+
+                ( newFieldState, outMsg ) = ColorField.update fieldConfig fieldMsg state.fieldState
+            in
+            case outMsg of
+                Just (ColorField.ColorChanged newColor) ->
+                    let
+                        hslC = Channel.rgbToHsl newColor
+                        newAreaState = ColorArea.init { xValue = hslC.saturation, yValue = hslC.lightness }
+                        newHueState = ColorSlider.init { channelValue = hslC.hue }
+                        newAlphaState = ColorSlider.init { channelValue = newColor.alpha }
+                    in
+                    ( State
+                        { state
+                            | fieldState = newFieldState
+                            , color = newColor
+                            , areaState = newAreaState
+                            , hueSliderState = newHueState
+                            , alphaSliderState = newAlphaState
+                        }
+                    , Just (ColorChanged newColor)
+                    )
+
+                Just (ColorField.InputInvalid _) ->
+                    ( State { state | fieldState = newFieldState }, Nothing )
+
+                Nothing ->
+                    ( State { state | fieldState = newFieldState }, Nothing )
+
+        SetColor newColor ->
+            let
+                hslC = Channel.rgbToHsl newColor
+            in
+            ( State
+                { state
+                    | color = newColor
+                    , areaState = ColorArea.init { xValue = hslC.saturation, yValue = hslC.lightness }
+                    , hueSliderState = ColorSlider.init { channelValue = hslC.hue }
+                    , alphaSliderState = ColorSlider.init { channelValue = newColor.alpha }
+                    , fieldState = ColorField.init { color = newColor, format = ColorField.Hex }
+                }
+            , Just (ColorChanged newColor)
+            )
+
+
+-- SUBSCRIPTIONS
+
+
+{-| Combine subscriptions from draggable child components. -}
+subscriptions : Config -> (Msg -> msg) -> State -> Sub msg
+subscriptions config toMsg (State state) =
+    let
+        areaConfig =
+            { id = config.id ++ "-area"
+            , xChannel = Saturation
+            , yChannel = Lightness
+            , color = state.color
+            , disabled = False
+            , areaWidth = 200.0
+            , areaHeight = 200.0
+            }
+
+        hueConfig =
+            { id = config.id ++ "-hue"
+            , channel = Hue
+            , color = state.color
+            , disabled = False
+            , trackWidth = 200.0
+            }
+
+        alphaConfig =
+            { id = config.id ++ "-alpha"
+            , channel = Alpha
+            , color = state.color
+            , disabled = False
+            , trackWidth = 200.0
+            }
+    in
+    Sub.batch
+        [ ColorArea.subscriptions areaConfig (toMsg << AreaMsg) state.areaState
+        , ColorSlider.subscriptions hueConfig state.hueSliderState
+            |> Sub.map (toMsg << HueSliderMsg)
+        , ColorSlider.subscriptions alphaConfig state.alphaSliderState
+            |> Sub.map (toMsg << AlphaSliderMsg)
+        ]
+
+
+-- QUERIES
+
+
+{-| Get the currently selected color. -}
+color : State -> Color
+color (State state) =
+    state.color
+
+
+{-| Get the color area sub-component state. -}
+areaState : State -> ColorArea.State
+areaState (State state) =
+    state.areaState
+
+
+{-| Get the hue slider sub-component state. -}
+hueSliderState : State -> ColorSlider.State
+hueSliderState (State state) =
+    state.hueSliderState
+
+
+{-| Get the alpha slider sub-component state. -}
+alphaSliderState : State -> ColorSlider.State
+alphaSliderState (State state) =
+    state.alphaSliderState
+
+
+{-| Get the text field sub-component state. -}
+fieldState : State -> ColorField.State
+fieldState (State state) =
+    state.fieldState
+
+
+-- VIEW
+
+
+{-| Render the complete color picker, assembling all child components
+into the container provided by ViewConfig. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        areaConfig =
+            { id = config.id ++ "-area"
+            , xChannel = Saturation
+            , yChannel = Lightness
+            , color = state.color
+            , disabled = False
+            , areaWidth = 200.0
+            , areaHeight = 200.0
+            }
+
+        areaViewCfg =
+            { toMsg = viewCfg.toMsg << AreaMsg
+            , renderArea = viewCfg.renderArea
+            , renderThumb = defaultAreaThumb
+            }
+
+        areaHtml = ColorArea.view areaConfig areaViewCfg state.areaState
+
+        hueConfig =
+            { id = config.id ++ "-hue"
+            , channel = Hue
+            , color = state.color
+            , disabled = False
+            , trackWidth = 200.0
+            }
+
+        hueViewCfg =
+            { toMsg = viewCfg.toMsg << HueSliderMsg
+            , renderTrack = viewCfg.renderHueSlider
+            , renderThumb = defaultSliderThumb
+            }
+
+        hueHtml = ColorSlider.view hueConfig hueViewCfg state.hueSliderState
+
+        swatchHtml =
+            viewCfg.renderSwatch { color = state.color }
+                [ Attr.style "display" "inline-block"
+                , Attr.style "width" "32px"
+                , Attr.style "height" "32px"
+                , Attr.style "background-color" (Channel.colorToCssRgba state.color)
+                , Attr.style "border-radius" "4px"
+                , Attr.style "border" "1px solid rgba(0,0,0,0.1)"
+                ]
+
+        alphaHtml =
+            if config.showAlpha then
+                let
+                    alphaConfig =
+                        { id = config.id ++ "-alpha"
+                        , channel = Alpha
+                        , color = state.color
+                        , disabled = False
+                        , trackWidth = 200.0
+                        }
+
+                    alphaViewCfg =
+                        { toMsg = viewCfg.toMsg << AlphaSliderMsg
+                        , renderTrack = viewCfg.renderAlphaSlider
+                        , renderThumb = defaultSliderThumb
+                        }
+                in
+                [ ColorSlider.view alphaConfig alphaViewCfg state.alphaSliderState ]
+            else
+                []
+
+        fieldHtml =
+            if config.showField then
+                let
+                    fieldConfig =
+                        { id = config.id ++ "-field"
+                        , label = "Color"
+                        , color = state.color
+                        , format = ColorField.Hex
+                        }
+
+                    fieldViewCfg =
+                        { toMsg = viewCfg.toMsg << FieldMsg
+                        , renderInput = viewCfg.renderField
+                        , renderPreview = Nothing
+                        }
+                in
+                [ ColorField.view fieldConfig fieldViewCfg state.fieldState ]
+            else
+                []
+
+        containerAttrs =
+            [ Attr.id config.id
+            , Attr.attribute "role" "group"
+            , Attr.attribute "aria-label" "Color picker"
+            ]
+
+        children =
+            [ areaHtml, hueHtml ]
+                ++ alphaHtml
+                ++ [ swatchHtml ]
+                ++ fieldHtml
+    in
+    viewCfg.renderContainer containerAttrs children
+
+
+{-| Default area thumb: a small circle. -}
+defaultAreaThumb : List (Html.Attribute msg) -> Html.Html msg
+defaultAreaThumb attrs =
+    Html.div
+        (attrs
+            ++ [ Attr.style "width" "16px"
+               , Attr.style "height" "16px"
+               , Attr.style "border-radius" "50%"
+               , Attr.style "background" "white"
+               , Attr.style "border" "2px solid rgba(0,0,0,0.3)"
+               , Attr.style "transform" "translate(-50%, 50%)"
+               , Attr.style "cursor" "pointer"
+               ]
+        )
+        []
+
+
+{-| Default slider thumb: a small circle. -}
+defaultSliderThumb : { value : Float, percent : Float } -> List (Html.Attribute msg) -> Html.Html msg
+defaultSliderThumb _ attrs =
+    Html.div
+        (attrs
+            ++ [ Attr.style "width" "16px"
+               , Attr.style "height" "16px"
+               , Attr.style "border-radius" "50%"
+               , Attr.style "background" "white"
+               , Attr.style "border" "2px solid rgba(0,0,0,0.3)"
+               , Attr.style "transform" "translate(-50%, -50%)"
+               , Attr.style "top" "50%"
+               , Attr.style "cursor" "pointer"
+               ]
+        )
+        []
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple color picker builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (PickerBuilder msg -> PickerBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias PickerBuilder msg =
+    { id : String
+    , color : Color
+    , showAlpha : Bool
+    , showField : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a color picker with sensible defaults. The positional argument
+is the component `id`. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , color = Channel.defaultColor
+            , showAlpha = True
+            , showField = True
+            , toMsg = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , showAlpha = builder.showAlpha
+                    , showField = builder.showField
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , renderContainer = defaultRenderContainer
+                    , renderArea = defaultRenderAreaPanel
+                    , renderHueSlider = defaultRenderSliderTrack
+                    , renderAlphaSlider = defaultRenderSliderTrack
+                    , renderSwatch = defaultRenderSwatch
+                    , renderField = defaultRenderFieldInput
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            let
+                (State stateRec) = state
+            in
+            Html.div
+                ([ Attr.id builder.id
+                 , Attr.attribute "role" "group"
+                 , Attr.attribute "aria-label" "Color picker"
+                 ]
+                    ++ builder.htmlAttributes
+                )
+                [ ColorSwatch.view
+                    { color = stateRec.color, label = "Selected color" }
+                    []
+                ]
+
+
+{-| Default container renderer. -}
+defaultRenderContainer : List (Html.Attribute msg) -> List (Html.Html msg) -> Html.Html msg
+defaultRenderContainer attrs children =
+    Html.div
+        (attrs
+            ++ [ Attr.style "display" "flex"
+               , Attr.style "flex-direction" "column"
+               , Attr.style "gap" "8px"
+               ]
+        )
+        children
+
+
+{-| Default area panel renderer. -}
+defaultRenderAreaPanel : List (Html.Attribute msg) -> Html.Html msg -> Html.Html msg
+defaultRenderAreaPanel attrs overlay =
+    Html.div
+        (attrs
+            ++ [ Attr.style "width" "200px"
+               , Attr.style "height" "200px"
+               , Attr.style "border-radius" "4px"
+               ]
+        )
+        [ overlay ]
+
+
+{-| Default slider track renderer. -}
+defaultRenderSliderTrack : { gradient : String } -> List (Html.Attribute msg) -> Html.Html msg
+defaultRenderSliderTrack info attrs =
+    Html.div
+        (attrs
+            ++ [ Attr.style "background" info.gradient
+               , Attr.style "height" "12px"
+               , Attr.style "border-radius" "6px"
+               ]
+        )
+        []
+
+
+{-| Default swatch renderer. -}
+defaultRenderSwatch : { color : Color } -> List (Html.Attribute msg) -> Html.Html msg
+defaultRenderSwatch info attrs =
+    Html.div
+        (attrs
+            ++ [ Attr.attribute "role" "img"
+               , Attr.attribute "aria-label" "Selected color"
+               ]
+        )
+        []
+
+
+{-| Default field input renderer. -}
+defaultRenderFieldInput : List (Html.Attribute msg) -> Html.Html msg
+defaultRenderFieldInput attrs =
+    Html.input attrs []
+
+
+{-| Show or hide the alpha slider. -}
+simpleShowAlpha : Bool -> SimpleAttribute msg
+simpleShowAlpha val =
+    SimpleAttribute (\b -> { b | showAlpha = val })
+
+
+{-| Show or hide the text field. -}
+simpleShowField : Bool -> SimpleAttribute msg
+simpleShowField val =
+    SimpleAttribute (\b -> { b | showField = val })
+
+
+{-| Set the initial color context. -}
+simpleColor : Color -> SimpleAttribute msg
+simpleColor c =
+    SimpleAttribute (\b -> { b | color = c })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

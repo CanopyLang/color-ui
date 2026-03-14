@@ -1,0 +1,95 @@
+module ColorUi.ColorSwatch exposing
+    ( view
+    , SimpleAttribute
+    , simple
+    , simpleColor, simpleHtmlAttributes
+    )
+
+{-| Accessible color swatch preview component with `role="img"`.
+
+Displays a colored rectangle with an accessible label describing
+the color. Stateless -- no TEA state management required.
+
+# View
+@docs view
+
+# Builder API
+@docs SimpleAttribute, simple, simpleColor, simpleHtmlAttributes
+-}
+
+import Html
+import Html.Attributes as Attr
+import ColorUi.Internal.Channel as Channel exposing (Color)
+import List
+
+
+-- VIEW
+
+
+{-| Render a color swatch with the given color and label. The swatch
+uses `role="img"` and `aria-label` for accessibility. Extra attributes
+are spread onto the root element for custom styling. -}
+view : { color : Color, label : String } -> List (Html.Attribute msg) -> Html.Html msg
+view config attrs =
+    let
+        bgStyle =
+            Attr.style "background-color" (Channel.colorToCssRgba config.color)
+
+        baseAttrs =
+            [ Attr.attribute "role" "img"
+            , Attr.attribute "aria-label" config.label
+            , bgStyle
+            , Attr.style "display" "inline-block"
+            , Attr.style "width" "24px"
+            , Attr.style "height" "24px"
+            , Attr.style "border-radius" "4px"
+            , Attr.style "border" "1px solid rgba(0,0,0,0.1)"
+            ]
+    in
+    Html.div (baseAttrs ++ attrs) []
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple swatch builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (SwatchBuilder msg -> SwatchBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias SwatchBuilder msg =
+    { label : String
+    , color : Color
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a color swatch with sensible defaults. The positional argument
+is the accessible label. Defaults to a black swatch when no color is
+provided. -}
+simple : String -> List (SimpleAttribute msg) -> Html.Html msg
+simple label attrs =
+    let
+        defaultBuilder =
+            { label = label
+            , color = Channel.defaultColor
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+    in
+    view { color = builder.color, label = builder.label } builder.htmlAttributes
+
+
+{-| Set the swatch color. -}
+simpleColor : Color -> SimpleAttribute msg
+simpleColor c =
+    SimpleAttribute (\b -> { b | color = c })
+
+
+{-| Add extra HTML attributes to the swatch element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

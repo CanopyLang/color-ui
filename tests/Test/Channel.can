@@ -1,0 +1,354 @@
+module Test.Channel exposing (main)
+
+import ColorUi.Internal.Channel as Channel
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "ColorUi.Internal.Channel"
+        [ getSetTests
+        , rgbToHslTests
+        , hslToRgbTests
+        , roundTripTests
+        , hexEncodingTests
+        , hexDecodingTests
+        , channelRangeTests
+        , clampTests
+        , labelTests
+        , edgeCaseTests
+        ]
+
+
+red : Channel.Color
+red =
+    { red = 1.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+
+
+green : Channel.Color
+green =
+    { red = 0.0, green = 1.0, blue = 0.0, alpha = 1.0 }
+
+
+blue : Channel.Color
+blue =
+    { red = 0.0, green = 0.0, blue = 1.0, alpha = 1.0 }
+
+
+black : Channel.Color
+black =
+    { red = 0.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+
+
+white : Channel.Color
+white =
+    { red = 1.0, green = 1.0, blue = 1.0, alpha = 1.0 }
+
+
+getSetTests : Test
+getSetTests =
+    describe "getChannel / setChannel"
+        [ test "get Red from red color" <| \_ ->
+            Expect.equal (Channel.getChannel Channel.Red red) 1.0
+        , test "get Green from red color" <| \_ ->
+            Expect.equal (Channel.getChannel Channel.Green red) 0.0
+        , test "get Alpha from default" <| \_ ->
+            Expect.equal (Channel.getChannel Channel.Alpha Channel.defaultColor) 1.0
+        , test "set Red to 0.5" <| \_ ->
+            let
+                result = Channel.setChannel Channel.Red 0.5 black
+            in
+            Expect.equal result.red 0.5
+        , test "set Green to 0.7" <| \_ ->
+            let
+                result = Channel.setChannel Channel.Green 0.7 black
+            in
+            Expect.equal result.green 0.7
+        , test "set Blue to 0.3" <| \_ ->
+            let
+                result = Channel.setChannel Channel.Blue 0.3 black
+            in
+            Expect.equal result.blue 0.3
+        , test "set Alpha to 0.5" <| \_ ->
+            let
+                result = Channel.setChannel Channel.Alpha 0.5 red
+            in
+            Expect.equal result.alpha 0.5
+        , test "set Red clamps above 1.0" <| \_ ->
+            let
+                result = Channel.setChannel Channel.Red 2.0 black
+            in
+            Expect.equal result.red 1.0
+        , test "set Red clamps below 0.0" <| \_ ->
+            let
+                result = Channel.setChannel Channel.Red -1.0 white
+            in
+            Expect.equal result.red 0.0
+        ]
+
+
+rgbToHslTests : Test
+rgbToHslTests =
+    describe "rgbToHsl"
+        [ test "pure red -> hue 0" <| \_ ->
+            let
+                hslC = Channel.rgbToHsl red
+            in
+            Expect.equal hslC.hue 0.0
+        , test "pure red -> saturation 1" <| \_ ->
+            let
+                hslC = Channel.rgbToHsl red
+            in
+            Expect.equal hslC.saturation 1.0
+        , test "pure red -> lightness 0.5" <| \_ ->
+            let
+                hslC = Channel.rgbToHsl red
+            in
+            Expect.equal hslC.lightness 0.5
+        , test "black -> saturation 0" <| \_ ->
+            let
+                hslC = Channel.rgbToHsl black
+            in
+            Expect.equal hslC.saturation 0.0
+        , test "black -> lightness 0" <| \_ ->
+            let
+                hslC = Channel.rgbToHsl black
+            in
+            Expect.equal hslC.lightness 0.0
+        , test "white -> lightness 1" <| \_ ->
+            let
+                hslC = Channel.rgbToHsl white
+            in
+            Expect.equal hslC.lightness 1.0
+        , test "pure green -> hue 120" <| \_ ->
+            let
+                hslC = Channel.rgbToHsl green
+            in
+            Expect.equal hslC.hue 120.0
+        , test "pure blue -> hue 240" <| \_ ->
+            let
+                hslC = Channel.rgbToHsl blue
+            in
+            Expect.equal hslC.hue 240.0
+        ]
+
+
+hslToRgbTests : Test
+hslToRgbTests =
+    describe "hslToRgb"
+        [ test "hue 0, sat 1, light 0.5 -> red" <| \_ ->
+            let
+                result = Channel.hslToRgb { hue = 0.0, saturation = 1.0, lightness = 0.5, alpha = 1.0 }
+            in
+            Expect.equal result.red 1.0
+        , test "hue 0, sat 1, light 0.5 -> green 0" <| \_ ->
+            let
+                result = Channel.hslToRgb { hue = 0.0, saturation = 1.0, lightness = 0.5, alpha = 1.0 }
+            in
+            Expect.equal result.green 0.0
+        , test "gray hsl -> equal rgb" <| \_ ->
+            let
+                result = Channel.hslToRgb { hue = 0.0, saturation = 0.0, lightness = 0.5, alpha = 1.0 }
+            in
+            Expect.equal result.red result.green
+        , test "gray preserves all channels equal" <| \_ ->
+            let
+                result = Channel.hslToRgb { hue = 0.0, saturation = 0.0, lightness = 0.5, alpha = 1.0 }
+            in
+            Expect.equal result.green result.blue
+        , test "alpha preserved through conversion" <| \_ ->
+            let
+                result = Channel.hslToRgb { hue = 120.0, saturation = 1.0, lightness = 0.5, alpha = 0.7 }
+            in
+            Expect.within (Expect.Absolute 0.001) result.alpha 0.7
+        ]
+
+
+roundTripTests : Test
+roundTripTests =
+    describe "RGB-HSL round-trip"
+        [ test "red round-trips" <| \_ ->
+            let
+                result = Channel.hslToRgb (Channel.rgbToHsl red)
+            in
+            Expect.within (Expect.Absolute 0.001) result.red 1.0
+        , test "green round-trips" <| \_ ->
+            let
+                result = Channel.hslToRgb (Channel.rgbToHsl green)
+            in
+            Expect.within (Expect.Absolute 0.001) result.green 1.0
+        , test "blue round-trips" <| \_ ->
+            let
+                result = Channel.hslToRgb (Channel.rgbToHsl blue)
+            in
+            Expect.within (Expect.Absolute 0.001) result.blue 1.0
+        , test "black round-trips red" <| \_ ->
+            let
+                result = Channel.hslToRgb (Channel.rgbToHsl black)
+            in
+            Expect.within (Expect.Absolute 0.001) result.red 0.0
+        , test "white round-trips red" <| \_ ->
+            let
+                result = Channel.hslToRgb (Channel.rgbToHsl white)
+            in
+            Expect.within (Expect.Absolute 0.001) result.red 1.0
+        , test "mid-gray round-trips" <| \_ ->
+            let
+                gray = { red = 0.5, green = 0.5, blue = 0.5, alpha = 1.0 }
+                result = Channel.hslToRgb (Channel.rgbToHsl gray)
+            in
+            Expect.within (Expect.Absolute 0.001) result.red 0.5
+        , test "arbitrary color round-trips red" <| \_ ->
+            let
+                c = { red = 0.2, green = 0.6, blue = 0.8, alpha = 0.9 }
+                result = Channel.hslToRgb (Channel.rgbToHsl c)
+            in
+            Expect.within (Expect.Absolute 0.01) result.red 0.2
+        , test "arbitrary color round-trips green" <| \_ ->
+            let
+                c = { red = 0.2, green = 0.6, blue = 0.8, alpha = 0.9 }
+                result = Channel.hslToRgb (Channel.rgbToHsl c)
+            in
+            Expect.within (Expect.Absolute 0.01) result.green 0.6
+        , test "arbitrary color round-trips blue" <| \_ ->
+            let
+                c = { red = 0.2, green = 0.6, blue = 0.8, alpha = 0.9 }
+                result = Channel.hslToRgb (Channel.rgbToHsl c)
+            in
+            Expect.within (Expect.Absolute 0.01) result.blue 0.8
+        ]
+
+
+hexEncodingTests : Test
+hexEncodingTests =
+    describe "colorToHex"
+        [ test "red -> #ff0000" <| \_ ->
+            Expect.equal (Channel.colorToHex red) "#ff0000"
+        , test "green -> #00ff00" <| \_ ->
+            Expect.equal (Channel.colorToHex green) "#00ff00"
+        , test "blue -> #0000ff" <| \_ ->
+            Expect.equal (Channel.colorToHex blue) "#0000ff"
+        , test "black -> #000000" <| \_ ->
+            Expect.equal (Channel.colorToHex black) "#000000"
+        , test "white -> #ffffff" <| \_ ->
+            Expect.equal (Channel.colorToHex white) "#ffffff"
+        ]
+
+
+hexDecodingTests : Test
+hexDecodingTests =
+    describe "hexToColor"
+        [ test "#ff0000 -> red" <| \_ ->
+            let
+                result = Channel.hexToColor "#ff0000"
+            in
+            Expect.equal (Maybe.map .red result) (Just 1.0)
+        , test "#00ff00 -> green" <| \_ ->
+            let
+                result = Channel.hexToColor "#00ff00"
+            in
+            Expect.equal (Maybe.map .green result) (Just 1.0)
+        , test "#0000ff -> blue" <| \_ ->
+            let
+                result = Channel.hexToColor "#0000ff"
+            in
+            Expect.equal (Maybe.map .blue result) (Just 1.0)
+        , test "3-digit hex #f00" <| \_ ->
+            let
+                result = Channel.hexToColor "#f00"
+            in
+            Expect.equal (Maybe.map .red result) (Just 1.0)
+        , test "without hash ff0000" <| \_ ->
+            let
+                result = Channel.hexToColor "ff0000"
+            in
+            Expect.equal (Maybe.map .red result) (Just 1.0)
+        , test "8-digit hex with alpha ff" <| \_ ->
+            let
+                result = Channel.hexToColor "#ff0000ff"
+            in
+            Expect.equal (Maybe.map .alpha result) (Just 1.0)
+        , test "8-digit hex with alpha 00" <| \_ ->
+            let
+                result = Channel.hexToColor "#ff000000"
+            in
+            Expect.equal (Maybe.map .alpha result) (Just 0.0)
+        , test "invalid hex returns Nothing" <| \_ ->
+            Expect.equal (Channel.hexToColor "#xyz") Nothing
+        , test "too short returns Nothing" <| \_ ->
+            Expect.equal (Channel.hexToColor "#ff") Nothing
+        , test "too long returns Nothing" <| \_ ->
+            Expect.equal (Channel.hexToColor "#ff0000ff00") Nothing
+        ]
+
+
+channelRangeTests : Test
+channelRangeTests =
+    describe "channelRange"
+        [ test "Red range 0 to 1" <| \_ ->
+            let
+                range = Channel.channelRange Channel.Red
+            in
+            Expect.equal ( range.min, range.max ) ( 0.0, 1.0 )
+        , test "Hue range 0 to 360" <| \_ ->
+            let
+                range = Channel.channelRange Channel.Hue
+            in
+            Expect.equal ( range.min, range.max ) ( 0.0, 360.0 )
+        , test "Saturation range 0 to 1" <| \_ ->
+            let
+                range = Channel.channelRange Channel.Saturation
+            in
+            Expect.equal ( range.min, range.max ) ( 0.0, 1.0 )
+        ]
+
+
+clampTests : Test
+clampTests =
+    describe "clampChannel"
+        [ test "clamp Red above max" <| \_ ->
+            Expect.equal (Channel.clampChannel Channel.Red 2.0) 1.0
+        , test "clamp Red below min" <| \_ ->
+            Expect.equal (Channel.clampChannel Channel.Red -0.5) 0.0
+        , test "clamp Hue above max" <| \_ ->
+            Expect.equal (Channel.clampChannel Channel.Hue 400.0) 360.0
+        , test "clamp Hue in range" <| \_ ->
+            Expect.equal (Channel.clampChannel Channel.Hue 180.0) 180.0
+        ]
+
+
+labelTests : Test
+labelTests =
+    describe "channelLabel"
+        [ test "Red label" <| \_ ->
+            Expect.equal (Channel.channelLabel Channel.Red) "Red"
+        , test "Hue label" <| \_ ->
+            Expect.equal (Channel.channelLabel Channel.Hue) "Hue"
+        , test "Alpha label" <| \_ ->
+            Expect.equal (Channel.channelLabel Channel.Alpha) "Alpha"
+        ]
+
+
+edgeCaseTests : Test
+edgeCaseTests =
+    describe "edge cases"
+        [ test "defaultColor is opaque black" <| \_ ->
+            Expect.equal Channel.defaultColor { red = 0.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+        , test "colorToCssRgba for opaque red" <| \_ ->
+            Expect.equal (Channel.colorToCssRgba red) "rgb(255,0,0)"
+        , test "colorToCssRgba with alpha" <| \_ ->
+            let
+                c = { red = 1.0, green = 0.0, blue = 0.0, alpha = 0.5 }
+            in
+            Expect.equal (Channel.colorToCssRgba c) "rgba(255,0,0,0.5)"
+        , test "getChannel Hue from achromatic" <| \_ ->
+            Expect.equal (Channel.getChannel Channel.Hue black) 0.0
+        , test "getChannel Saturation from achromatic" <| \_ ->
+            Expect.equal (Channel.getChannel Channel.Saturation black) 0.0
+        , test "setChannel Hue on achromatic" <| \_ ->
+            let
+                result = Channel.setChannel Channel.Hue 120.0 black
+            in
+            Expect.within (Expect.Absolute 0.001) result.red 0.0
+        ]

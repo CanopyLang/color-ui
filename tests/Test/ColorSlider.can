@@ -1,0 +1,174 @@
+module Test.ColorSlider exposing (main)
+
+import ColorUi.ColorSlider as ColorSlider
+import ColorUi.Internal.Channel as Channel exposing (Channel(..))
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "ColorUi.ColorSlider"
+        [ initTests
+        , updateTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleConfig : ColorSlider.Config
+sampleConfig =
+    { id = "test-slider"
+    , channel = Red
+    , color = { red = 0.5, green = 0.3, blue = 0.7, alpha = 1.0 }
+    , disabled = False
+    , trackWidth = 200.0
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init channelValue 0.5 returns 0.5" <| \_ ->
+            Expect.equal (ColorSlider.channelValue (ColorSlider.init { channelValue = 0.5 })) 0.5
+        , test "init channelValue 0 returns 0" <| \_ ->
+            Expect.equal (ColorSlider.channelValue (ColorSlider.init { channelValue = 0.0 })) 0.0
+        , test "init isDragging is False" <| \_ ->
+            Expect.equal (ColorSlider.isDragging (ColorSlider.init { channelValue = 0.5 })) False
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "StartDrag sets isDragging" <| \_ ->
+            let
+                ( state, _ ) = ColorSlider.update sampleConfig (ColorSlider.StartDrag 100.0) (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.equal (ColorSlider.isDragging state) True
+        , test "StopDrag clears isDragging" <| \_ ->
+            let
+                ( dragState, _ ) = ColorSlider.update sampleConfig (ColorSlider.StartDrag 100.0) (ColorSlider.init { channelValue = 0.5 })
+                ( state, _ ) = ColorSlider.update sampleConfig ColorSlider.StopDrag dragState
+            in
+            Expect.equal (ColorSlider.isDragging state) False
+        , test "UpdateValue sets value" <| \_ ->
+            let
+                ( state, _ ) = ColorSlider.update sampleConfig (ColorSlider.UpdateValue 0.8) (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.equal (ColorSlider.channelValue state) 0.8
+        , test "UpdateValue clamps to max" <| \_ ->
+            let
+                ( state, _ ) = ColorSlider.update sampleConfig (ColorSlider.UpdateValue 2.0) (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.equal (ColorSlider.channelValue state) 1.0
+        , test "UpdateValue clamps to min" <| \_ ->
+            let
+                ( state, _ ) = ColorSlider.update sampleConfig (ColorSlider.UpdateValue -1.0) (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.equal (ColorSlider.channelValue state) 0.0
+        , test "UpdateValue produces ValueChanged" <| \_ ->
+            let
+                ( _, outMsg ) = ColorSlider.update sampleConfig (ColorSlider.UpdateValue 0.8) (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.equal outMsg (Just (ColorSlider.ValueChanged 0.8))
+        , test "KeyIncrement increases value" <| \_ ->
+            let
+                ( state, _ ) = ColorSlider.update sampleConfig ColorSlider.KeyIncrement (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.equal (ColorSlider.channelValue state > 0.5) True
+        , test "KeyDecrement decreases value" <| \_ ->
+            let
+                ( state, _ ) = ColorSlider.update sampleConfig ColorSlider.KeyDecrement (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.equal (ColorSlider.channelValue state < 0.5) True
+        , test "KeyMin sets to range min" <| \_ ->
+            let
+                ( state, _ ) = ColorSlider.update sampleConfig ColorSlider.KeyMin (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.equal (ColorSlider.channelValue state) 0.0
+        , test "KeyMax sets to range max" <| \_ ->
+            let
+                ( state, _ ) = ColorSlider.update sampleConfig ColorSlider.KeyMax (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.equal (ColorSlider.channelValue state) 1.0
+        , test "StartDrag produces Nothing" <| \_ ->
+            let
+                ( _, outMsg ) = ColorSlider.update sampleConfig (ColorSlider.StartDrag 100.0) (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.equal outMsg Nothing
+        , test "KeyIncrement produces ValueChanged" <| \_ ->
+            let
+                ( _, outMsg ) = ColorSlider.update sampleConfig ColorSlider.KeyIncrement (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.notEqual outMsg Nothing
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "channelValue after init" <| \_ ->
+            Expect.equal (ColorSlider.channelValue (ColorSlider.init { channelValue = 0.75 })) 0.75
+        , test "isDragging after init" <| \_ ->
+            Expect.equal (ColorSlider.isDragging (ColorSlider.init { channelValue = 0.75 })) False
+        ]
+
+
+sampleViewCfg : ColorSlider.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , renderTrack = \info attrs -> Html.div attrs []
+    , renderThumb = \info attrs -> Html.div attrs []
+    }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view renders" <| \_ ->
+            let
+                _ = ColorSlider.view sampleConfig sampleViewCfg (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.pass
+        , test "view renders disabled" <| \_ ->
+            let
+                disabledConfig = { sampleConfig | disabled = True }
+                _ = ColorSlider.view disabledConfig sampleViewCfg (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static" <| \_ ->
+            let
+                _ = ColorSlider.simple "slider-1" Red [] (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.pass
+        , test "simple with onMsg renders" <| \_ ->
+            let
+                _ = ColorSlider.simple "slider-1" Red
+                        [ ColorSlider.simpleOnMsg identity
+                        , ColorSlider.simpleColor { red = 1.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+                        ]
+                        (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.pass
+        , test "simple with disabled" <| \_ ->
+            let
+                _ = ColorSlider.simple "slider-1" Red
+                        [ ColorSlider.simpleDisabled ]
+                        (ColorSlider.init { channelValue = 0.5 })
+            in
+            Expect.pass
+        , test "simple Hue channel renders" <| \_ ->
+            let
+                _ = ColorSlider.simple "slider-hue" Hue [] (ColorSlider.init { channelValue = 180.0 })
+            in
+            Expect.pass
+        ]

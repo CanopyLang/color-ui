@@ -1,0 +1,66 @@
+module Test.ColorSwatch exposing (main)
+
+import ColorUi.ColorSwatch as ColorSwatch
+import ColorUi.Internal.Channel as Channel
+import Html
+import Html.Attributes as Attr
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "ColorUi.ColorSwatch"
+        [ viewTests
+        , simpleTests
+        ]
+
+
+red : Channel.Color
+red =
+    { red = 1.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view renders with color and label" <| \_ ->
+            let
+                _ = ColorSwatch.view { color = red, label = "Red" } []
+            in
+            Expect.pass
+        , test "view renders with extra attributes" <| \_ ->
+            let
+                _ = ColorSwatch.view { color = red, label = "Red" } [ Attr.class "swatch" ]
+            in
+            Expect.pass
+        , test "view renders with default color" <| \_ ->
+            let
+                _ = ColorSwatch.view { color = Channel.defaultColor, label = "Black" } []
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders with label only" <| \_ ->
+            let
+                _ = ColorSwatch.simple "Red" []
+            in
+            Expect.pass
+        , test "simple renders with color attribute" <| \_ ->
+            let
+                _ = ColorSwatch.simple "Red" [ ColorSwatch.simpleColor red ]
+            in
+            Expect.pass
+        , test "simple renders with html attributes" <| \_ ->
+            let
+                _ = ColorSwatch.simple "Red"
+                        [ ColorSwatch.simpleColor red
+                        , ColorSwatch.simpleHtmlAttributes [ Attr.class "swatch" ]
+                        ]
+            in
+            Expect.pass
+        ]

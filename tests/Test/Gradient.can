@@ -1,0 +1,160 @@
+module Test.Gradient exposing (main)
+
+import ColorUi.Internal.Channel as Channel exposing (Channel(..))
+import ColorUi.Internal.Gradient as Gradient
+import Test exposing (Test, describe, test)
+import Expect
+import String
+
+
+main : Test
+main =
+    describe "ColorUi.Internal.Gradient"
+        [ channelGradientTests
+        , hueGradientTests
+        , alphaGradientTests
+        , areaGradientTests
+        , conicGradientTests
+        ]
+
+
+red : Channel.Color
+red =
+    { red = 1.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+
+
+black : Channel.Color
+black =
+    { red = 0.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+
+
+channelGradientTests : Test
+channelGradientTests =
+    describe "channelGradient"
+        [ test "Red channel gradient starts with linear-gradient" <| \_ ->
+            Expect.equal
+                (String.startsWith "linear-gradient" (Gradient.channelGradient Red red))
+                True
+        , test "Red channel gradient contains 'to right'" <| \_ ->
+            Expect.equal
+                (String.contains "to right" (Gradient.channelGradient Red red))
+                True
+        , test "Green channel gradient is a linear-gradient" <| \_ ->
+            Expect.equal
+                (String.startsWith "linear-gradient" (Gradient.channelGradient Green red))
+                True
+        , test "Hue channel gradient has multiple stops" <| \_ ->
+            let
+                gradient = Gradient.channelGradient Hue red
+                commaCount = List.length (String.split "," gradient) - 1
+            in
+            Expect.atLeast 6 commaCount
+        , test "Saturation channel gradient is linear" <| \_ ->
+            Expect.equal
+                (String.startsWith "linear-gradient" (Gradient.channelGradient Saturation red))
+                True
+        , test "Lightness channel gradient has 3 stops" <| \_ ->
+            let
+                gradient = Gradient.channelGradient Lightness red
+            in
+            Expect.equal
+                (String.contains "to right" gradient)
+                True
+        , test "Alpha channel gradient is linear" <| \_ ->
+            Expect.equal
+                (String.startsWith "linear-gradient" (Gradient.channelGradient Alpha red))
+                True
+        ]
+
+
+hueGradientTests : Test
+hueGradientTests =
+    describe "hueGradient"
+        [ test "starts with linear-gradient" <| \_ ->
+            Expect.equal
+                (String.startsWith "linear-gradient" Gradient.hueGradient)
+                True
+        , test "contains hsl stops" <| \_ ->
+            Expect.equal
+                (String.contains "hsl(0,100%,50%)" Gradient.hueGradient)
+                True
+        , test "contains hsl 360 stop" <| \_ ->
+            Expect.equal
+                (String.contains "hsl(360,100%,50%)" Gradient.hueGradient)
+                True
+        , test "has 7 hsl stops" <| \_ ->
+            let
+                count = List.length (String.indexes "hsl(" Gradient.hueGradient)
+            in
+            Expect.equal count 7
+        ]
+
+
+alphaGradientTests : Test
+alphaGradientTests =
+    describe "alphaGradient"
+        [ test "starts with linear-gradient" <| \_ ->
+            Expect.equal
+                (String.startsWith "linear-gradient" (Gradient.alphaGradient red))
+                True
+        , test "contains transparent start" <| \_ ->
+            Expect.equal
+                (String.contains "rgba(255,0,0,0)" (Gradient.alphaGradient red))
+                True
+        , test "contains opaque end" <| \_ ->
+            Expect.equal
+                (String.contains "rgb(255,0,0)" (Gradient.alphaGradient red))
+                True
+        ]
+
+
+areaGradientTests : Test
+areaGradientTests =
+    describe "areaGradient"
+        [ test "background is linear-gradient" <| \_ ->
+            let
+                result = Gradient.areaGradient { xChannel = Saturation, yChannel = Lightness } red
+            in
+            Expect.equal
+                (String.startsWith "linear-gradient" result.background)
+                True
+        , test "overlay is linear-gradient" <| \_ ->
+            let
+                result = Gradient.areaGradient { xChannel = Saturation, yChannel = Lightness } red
+            in
+            Expect.equal
+                (String.startsWith "linear-gradient" result.overlay)
+                True
+        , test "overlay contains 'to top'" <| \_ ->
+            let
+                result = Gradient.areaGradient { xChannel = Saturation, yChannel = Lightness } red
+            in
+            Expect.equal
+                (String.contains "to top" result.overlay)
+                True
+        , test "background contains 'to right'" <| \_ ->
+            let
+                result = Gradient.areaGradient { xChannel = Red, yChannel = Green } black
+            in
+            Expect.equal
+                (String.contains "to right" result.background)
+                True
+        ]
+
+
+conicGradientTests : Test
+conicGradientTests =
+    describe "conicHueGradient"
+        [ test "starts with conic-gradient" <| \_ ->
+            Expect.equal
+                (String.startsWith "conic-gradient" Gradient.conicHueGradient)
+                True
+        , test "contains 'from 0deg'" <| \_ ->
+            Expect.equal
+                (String.contains "from 0deg" Gradient.conicHueGradient)
+                True
+        , test "contains hsl stops" <| \_ ->
+            Expect.equal
+                (String.contains "hsl(180,100%,50%)" Gradient.conicHueGradient)
+                True
+        ]

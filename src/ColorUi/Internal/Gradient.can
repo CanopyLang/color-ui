@@ -1,0 +1,216 @@
+module ColorUi.Internal.Gradient exposing
+    ( channelGradient
+    , hueGradient
+    , areaGradient
+    , conicHueGradient
+    , alphaGradient
+    )
+
+{-| CSS gradient string generation for color UI backgrounds.
+
+Produces valid CSS gradient strings that can be applied as inline
+background styles on slider tracks, color areas, and color wheels.
+
+# Gradients
+@docs channelGradient, hueGradient, areaGradient, conicHueGradient, alphaGradient
+-}
+
+import Basics exposing (..)
+import ColorUi.Internal.Channel as Channel exposing (Channel(..), Color, HslColor)
+import String
+
+
+-- CHANNEL GRADIENT
+
+
+{-| Generate a linear CSS gradient for a single channel slider. The
+gradient shows the full range of the channel while keeping all other
+channels fixed at their current values in the given color.
+
+For example, with the Red channel and color {red=0.5, green=0.3, blue=0.7, alpha=1.0},
+this produces:
+"linear-gradient(to right, rgba(0,77,179,1), rgba(255,77,179,1))"
+-}
+channelGradient : Channel -> Color -> String
+channelGradient channel color =
+    case channel of
+        Hue ->
+            hueGradientForColor color
+
+        Saturation ->
+            saturationGradientForColor color
+
+        Lightness ->
+            lightnessGradientForColor color
+
+        Alpha ->
+            alphaGradient color
+
+        _ ->
+            rgbChannelGradient channel color
+
+
+{-| Generate a gradient for an RGB channel (Red, Green, or Blue). -}
+rgbChannelGradient : Channel -> Color -> String
+rgbChannelGradient channel color =
+    let
+        startColor = Channel.setChannel channel 0.0 color
+        endColor = Channel.setChannel channel 1.0 color
+    in
+    "linear-gradient(to right, "
+        ++ Channel.colorToCssRgba startColor
+        ++ ", "
+        ++ Channel.colorToCssRgba endColor
+        ++ ")"
+
+
+{-| Generate a hue gradient for a specific color, keeping saturation and
+lightness fixed. Uses 7 stops for smooth hue transitions. -}
+hueGradientForColor : Color -> String
+hueGradientForColor color =
+    let
+        hslC = Channel.rgbToHsl color
+
+        makeStop deg =
+            let
+                stopColor = Channel.hslToRgb { hslC | hue = deg }
+            in
+            Channel.colorToCssRgba stopColor
+
+        stops =
+            [ makeStop 0.0
+            , makeStop 60.0
+            , makeStop 120.0
+            , makeStop 180.0
+            , makeStop 240.0
+            , makeStop 300.0
+            , makeStop 360.0
+            ]
+    in
+    "linear-gradient(to right, " ++ String.join ", " stops ++ ")"
+
+
+{-| Generate a saturation gradient for a specific color. -}
+saturationGradientForColor : Color -> String
+saturationGradientForColor color =
+    let
+        hslC = Channel.rgbToHsl color
+        startColor = Channel.hslToRgb { hslC | saturation = 0.0 }
+        endColor = Channel.hslToRgb { hslC | saturation = 1.0 }
+    in
+    "linear-gradient(to right, "
+        ++ Channel.colorToCssRgba startColor
+        ++ ", "
+        ++ Channel.colorToCssRgba endColor
+        ++ ")"
+
+
+{-| Generate a lightness gradient for a specific color. Uses three stops
+(black, mid, white) for accurate representation. -}
+lightnessGradientForColor : Color -> String
+lightnessGradientForColor color =
+    let
+        hslC = Channel.rgbToHsl color
+        darkColor = Channel.hslToRgb { hslC | lightness = 0.0 }
+        midColor = Channel.hslToRgb { hslC | lightness = 0.5 }
+        lightColor = Channel.hslToRgb { hslC | lightness = 1.0 }
+    in
+    "linear-gradient(to right, "
+        ++ Channel.colorToCssRgba darkColor
+        ++ ", "
+        ++ Channel.colorToCssRgba midColor
+        ++ ", "
+        ++ Channel.colorToCssRgba lightColor
+        ++ ")"
+
+
+-- HUE GRADIENT
+
+
+{-| A full-spectrum hue gradient at 100% saturation and 50% lightness.
+Suitable for standalone hue sliders:
+"linear-gradient(to right, hsl(0,100%,50%), hsl(60,100%,50%), ...hsl(360,100%,50%))"
+-}
+hueGradient : String
+hueGradient =
+    "linear-gradient(to right, "
+        ++ "hsl(0,100%,50%), "
+        ++ "hsl(60,100%,50%), "
+        ++ "hsl(120,100%,50%), "
+        ++ "hsl(180,100%,50%), "
+        ++ "hsl(240,100%,50%), "
+        ++ "hsl(300,100%,50%), "
+        ++ "hsl(360,100%,50%))"
+
+
+-- ALPHA GRADIENT
+
+
+{-| Generate an alpha channel gradient from fully transparent to fully
+opaque, using the given color's RGB values. -}
+alphaGradient : Color -> String
+alphaGradient color =
+    let
+        transparentColor = { color | alpha = 0.0 }
+        opaqueColor = { color | alpha = 1.0 }
+    in
+    "linear-gradient(to right, "
+        ++ Channel.colorToCssRgba transparentColor
+        ++ ", "
+        ++ Channel.colorToCssRgba opaqueColor
+        ++ ")"
+
+
+-- AREA GRADIENT
+
+
+{-| Generate background and overlay gradient strings for a 2D color area.
+The xChannel varies along the horizontal axis and the yChannel varies
+along the vertical axis.
+
+Returns a record with `background` and `overlay` CSS gradient strings
+that, when layered, produce the correct 2D color representation. -}
+areaGradient : { xChannel : Channel, yChannel : Channel } -> Color -> { background : String, overlay : String }
+areaGradient config color =
+    let
+        xRange = Channel.channelRange config.xChannel
+        yRange = Channel.channelRange config.yChannel
+
+        topLeft = Channel.setChannel config.xChannel xRange.min (Channel.setChannel config.yChannel yRange.max color)
+        topRight = Channel.setChannel config.xChannel xRange.max (Channel.setChannel config.yChannel yRange.max color)
+        bottomLeft = Channel.setChannel config.xChannel xRange.min (Channel.setChannel config.yChannel yRange.min color)
+        bottomRight = Channel.setChannel config.xChannel xRange.max (Channel.setChannel config.yChannel yRange.min color)
+
+        bgGradient =
+            "linear-gradient(to right, "
+                ++ Channel.colorToCssRgba bottomLeft
+                ++ ", "
+                ++ Channel.colorToCssRgba bottomRight
+                ++ ")"
+
+        overlayGradient =
+            "linear-gradient(to top, "
+                ++ "transparent, "
+                ++ Channel.colorToCssRgba topLeft
+                ++ ")"
+    in
+    { background = bgGradient, overlay = overlayGradient }
+
+
+-- CONIC GRADIENT
+
+
+{-| A conic hue gradient at 100% saturation and 50% lightness, suitable
+for color wheel components:
+"conic-gradient(from 0deg, hsl(0,100%,50%), hsl(60,100%,50%), ...hsl(360,100%,50%))"
+-}
+conicHueGradient : String
+conicHueGradient =
+    "conic-gradient(from 0deg, "
+        ++ "hsl(0,100%,50%), "
+        ++ "hsl(60,100%,50%), "
+        ++ "hsl(120,100%,50%), "
+        ++ "hsl(180,100%,50%), "
+        ++ "hsl(240,100%,50%), "
+        ++ "hsl(300,100%,50%), "
+        ++ "hsl(360,100%,50%))"

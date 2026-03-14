@@ -1,0 +1,243 @@
+module Test.ColorField exposing (main)
+
+import ColorUi.ColorField as ColorField
+import ColorUi.Internal.Channel as Channel
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+import Maybe exposing (Maybe(..))
+
+
+main : Test
+main =
+    describe "ColorUi.ColorField"
+        [ initTests
+        , updateTests
+        , queryTests
+        , colorParsingTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+red : Channel.Color
+red =
+    { red = 1.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+
+
+sampleConfig : ColorField.Config
+sampleConfig =
+    { id = "test-field"
+    , label = "Color"
+    , color = red
+    , format = ColorField.Hex
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init with hex format has hex value" <| \_ ->
+            let
+                state = ColorField.init { color = red, format = ColorField.Hex }
+            in
+            Expect.equal (ColorField.inputValue state) "#ff0000"
+        , test "init isEditing is False" <| \_ ->
+            Expect.equal (ColorField.isEditing (ColorField.init { color = red, format = ColorField.Hex })) False
+        , test "init with Rgb format has rgb value" <| \_ ->
+            let
+                state = ColorField.init { color = red, format = ColorField.Rgb }
+            in
+            Expect.equal (ColorField.inputValue state) "rgb(255, 0, 0)"
+        , test "init with Hsl format has hsl value" <| \_ ->
+            let
+                state = ColorField.init { color = red, format = ColorField.Hsl }
+            in
+            Expect.equal (ColorField.inputValue state) "hsl(0, 100%, 50%)"
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "SetInput changes input value" <| \_ ->
+            let
+                state = ColorField.init { color = red, format = ColorField.Hex }
+                ( newState, _ ) = ColorField.update sampleConfig (ColorField.SetInput "#00ff00") state
+            in
+            Expect.equal (ColorField.inputValue newState) "#00ff00"
+        , test "SetInput produces no OutMsg" <| \_ ->
+            let
+                state = ColorField.init { color = red, format = ColorField.Hex }
+                ( _, outMsg ) = ColorField.update sampleConfig (ColorField.SetInput "#00ff00") state
+            in
+            Expect.equal outMsg Nothing
+        , test "Submit valid hex produces ColorChanged" <| \_ ->
+            let
+                state = ColorField.init { color = red, format = ColorField.Hex }
+                ( setState, _ ) = ColorField.update sampleConfig (ColorField.SetInput "#00ff00") state
+                ( _, outMsg ) = ColorField.update sampleConfig ColorField.Submit setState
+            in
+            case outMsg of
+                Just (ColorField.ColorChanged c) ->
+                    Expect.within (Expect.Absolute 0.01) c.green 1.0
+
+                _ ->
+                    Expect.fail "Expected ColorChanged"
+        , test "Submit invalid input produces InputInvalid" <| \_ ->
+            let
+                state = ColorField.init { color = red, format = ColorField.Hex }
+                ( setState, _ ) = ColorField.update sampleConfig (ColorField.SetInput "notacolor") state
+                ( _, outMsg ) = ColorField.update sampleConfig ColorField.Submit setState
+            in
+            Expect.equal outMsg (Just (ColorField.InputInvalid "notacolor"))
+        , test "Cancel resets input to formatted color" <| \_ ->
+            let
+                state = ColorField.init { color = red, format = ColorField.Hex }
+                ( setState, _ ) = ColorField.update sampleConfig (ColorField.SetInput "garbage") state
+                ( newState, _ ) = ColorField.update sampleConfig ColorField.Cancel setState
+            in
+            Expect.equal (ColorField.inputValue newState) "#ff0000"
+        , test "Focus sets isEditing" <| \_ ->
+            let
+                state = ColorField.init { color = red, format = ColorField.Hex }
+                ( newState, _ ) = ColorField.update sampleConfig ColorField.Focus state
+            in
+            Expect.equal (ColorField.isEditing newState) True
+        , test "Blur with valid input produces ColorChanged" <| \_ ->
+            let
+                state = ColorField.init { color = red, format = ColorField.Hex }
+                ( setState, _ ) = ColorField.update sampleConfig (ColorField.SetInput "#0000ff") state
+                ( _, outMsg ) = ColorField.update sampleConfig ColorField.Blur setState
+            in
+            case outMsg of
+                Just (ColorField.ColorChanged c) ->
+                    Expect.within (Expect.Absolute 0.01) c.blue 1.0
+
+                _ ->
+                    Expect.fail "Expected ColorChanged"
+        , test "Blur with invalid input resets to config color" <| \_ ->
+            let
+                state = ColorField.init { color = red, format = ColorField.Hex }
+                ( setState, _ ) = ColorField.update sampleConfig (ColorField.SetInput "invalid") state
+                ( newState, _ ) = ColorField.update sampleConfig ColorField.Blur setState
+            in
+            Expect.equal (ColorField.inputValue newState) "#ff0000"
+        , test "Blur clears isEditing" <| \_ ->
+            let
+                state = ColorField.init { color = red, format = ColorField.Hex }
+                ( focusState, _ ) = ColorField.update sampleConfig ColorField.Focus state
+                ( newState, _ ) = ColorField.update sampleConfig ColorField.Blur focusState
+            in
+            Expect.equal (ColorField.isEditing newState) False
+        ]
+
+
+colorParsingTests : Test
+colorParsingTests =
+    describe "color parsing"
+        [ test "hex #00ff00 parses as green" <| \_ ->
+            let
+                state = ColorField.init { color = red, format = ColorField.Hex }
+                ( setState, _ ) = ColorField.update sampleConfig (ColorField.SetInput "#00ff00") state
+                ( _, outMsg ) = ColorField.update sampleConfig ColorField.Submit setState
+            in
+            case outMsg of
+                Just (ColorField.ColorChanged c) ->
+                    Expect.within (Expect.Absolute 0.01) c.green 1.0
+
+                _ ->
+                    Expect.fail "Expected green color"
+        , test "rgb(0, 255, 0) parses in Rgb mode" <| \_ ->
+            let
+                rgbConfig = { sampleConfig | format = ColorField.Rgb }
+                state = ColorField.init { color = red, format = ColorField.Rgb }
+                ( setState, _ ) = ColorField.update rgbConfig (ColorField.SetInput "rgb(0, 255, 0)") state
+                ( _, outMsg ) = ColorField.update rgbConfig ColorField.Submit setState
+            in
+            case outMsg of
+                Just (ColorField.ColorChanged c) ->
+                    Expect.within (Expect.Absolute 0.01) c.green 1.0
+
+                _ ->
+                    Expect.fail "Expected green color"
+        , test "hsl(120, 100%, 50%) parses in Hsl mode" <| \_ ->
+            let
+                hslConfig = { sampleConfig | format = ColorField.Hsl }
+                state = ColorField.init { color = red, format = ColorField.Hsl }
+                ( setState, _ ) = ColorField.update hslConfig (ColorField.SetInput "hsl(120, 100%, 50%)") state
+                ( _, outMsg ) = ColorField.update hslConfig ColorField.Submit setState
+            in
+            case outMsg of
+                Just (ColorField.ColorChanged c) ->
+                    Expect.within (Expect.Absolute 0.01) c.green 1.0
+
+                _ ->
+                    Expect.fail "Expected green color"
+        , test "hex fallback works in Rgb mode" <| \_ ->
+            let
+                rgbConfig = { sampleConfig | format = ColorField.Rgb }
+                state = ColorField.init { color = red, format = ColorField.Rgb }
+                ( setState, _ ) = ColorField.update rgbConfig (ColorField.SetInput "#00ff00") state
+                ( _, outMsg ) = ColorField.update rgbConfig ColorField.Submit setState
+            in
+            case outMsg of
+                Just (ColorField.ColorChanged c) ->
+                    Expect.within (Expect.Absolute 0.01) c.green 1.0
+
+                _ ->
+                    Expect.fail "Expected green color via hex fallback"
+        ]
+
+
+sampleViewCfg : ColorField.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , renderInput = \attrs -> Html.input attrs []
+    , renderPreview = Nothing
+    }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view renders" <| \_ ->
+            let
+                _ = ColorField.view sampleConfig sampleViewCfg (ColorField.init { color = red, format = ColorField.Hex })
+            in
+            Expect.pass
+        , test "view with preview renders" <| \_ ->
+            let
+                viewCfgWithPreview =
+                    { sampleViewCfg | renderPreview = Just (\_ attrs -> Html.div attrs []) }
+                _ = ColorField.view sampleConfig viewCfgWithPreview (ColorField.init { color = red, format = ColorField.Hex })
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static" <| \_ ->
+            let
+                _ = ColorField.simple "field-1" "Color" [] (ColorField.init { color = red, format = ColorField.Hex })
+            in
+            Expect.pass
+        , test "simple with onMsg renders" <| \_ ->
+            let
+                _ = ColorField.simple "field-1" "Color"
+                        [ ColorField.simpleOnMsg identity
+                        , ColorField.simpleColor red
+                        ]
+                        (ColorField.init { color = red, format = ColorField.Hex })
+            in
+            Expect.pass
+        , test "simple with format" <| \_ ->
+            let
+                _ = ColorField.simple "field-1" "Color"
+                        [ ColorField.simpleFormat ColorField.Rgb ]
+                        (ColorField.init { color = red, format = ColorField.Rgb })
+            in
+            Expect.pass
+        ]

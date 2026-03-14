@@ -1,0 +1,449 @@
+module ColorUi.ColorWheel exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view, subscriptions
+    , hue, isDragging
+    , SimpleAttribute
+    , simple
+    , simpleColor, simpleOnMsg, simpleDisabled
+    , simpleRenderWheel, simpleRenderThumb
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible circular hue selector with drag and keyboard support.
+
+Implements `role="slider"` with `aria-valuemin=0`, `aria-valuemax=360`,
+and `aria-valuenow` tracking the current hue in degrees. Arrow keys
+increment/decrement by 1 degree.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view, subscriptions
+
+# Queries
+@docs hue, isDragging
+
+# Builder API
+@docs SimpleAttribute, simple, simpleColor, simpleOnMsg, simpleDisabled
+@docs simpleRenderWheel, simpleRenderThumb, simpleHtmlAttributes
+-}
+
+import Basics exposing (..)
+import Browser.Events
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import ColorUi.Internal.Channel as Channel exposing (Color)
+import ColorUi.Internal.Gradient as Gradient
+import List
+import Maybe exposing (Maybe(..))
+import String
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { hue : Float
+    , isDragging : Bool
+    , dragStartClientX : Float
+    , dragStartHue : Float
+    }
+
+
+{-| Internal messages for the color wheel. Delegate to `update`.
+`StartDrag` carries the initial clientX so the subscription can
+compute relative movement deltas instead of using raw pixel
+coordinates as hue values. -}
+type Msg
+    = StartDrag Float
+    | StopDrag
+    | UpdateHue Float
+    | IncrementHue
+    | DecrementHue
+
+
+{-| Meaningful events communicated to the parent when the hue changes. -}
+type OutMsg
+    = HueChanged Float
+
+
+{-| Component configuration. `wheelSize` is the pixel diameter of the
+wheel element and is used to convert mouse movement deltas into hue
+changes during drag. It should match the actual rendered size of the
+wheel (default renderers use 200). -}
+type alias Config =
+    { id : String
+    , color : Color
+    , disabled : Bool
+    , wheelSize : Float
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , renderWheel : List (Html.Attribute msg) -> Html.Html msg -> Html.Html msg
+    , renderThumb : List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize wheel state with the given hue in degrees (0-360). -}
+init : { hue : Float } -> State
+init cfg =
+    State
+        { hue = clamp 0.0 360.0 cfg.hue
+        , isDragging = False
+        , dragStartClientX = 0.0
+        , dragStartHue = 0.0
+        }
+
+
+-- UPDATE
+
+
+{-| Hue step size for keyboard navigation: 1 degree per press. -}
+hueStep : Float
+hueStep =
+    1.0
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the hue changes. Hue is clamped to 0-360. -}
+update : Config -> Msg -> State -> ( State, Maybe OutMsg )
+update _ msg (State state) =
+    case msg of
+        StartDrag clientX ->
+            ( State
+                { state
+                    | isDragging = True
+                    , dragStartClientX = clientX
+                    , dragStartHue = state.hue
+                }
+            , Nothing
+            )
+
+        StopDrag ->
+            ( State { state | isDragging = False }, Nothing )
+
+        UpdateHue rawHue ->
+            let
+                clamped = clamp 0.0 360.0 rawHue
+            in
+            ( State { state | hue = clamped }
+            , Just (HueChanged clamped)
+            )
+
+        IncrementHue ->
+            let
+                newHue = clamp 0.0 360.0 (state.hue + hueStep)
+            in
+            ( State { state | hue = newHue }
+            , Just (HueChanged newHue)
+            )
+
+        DecrementHue ->
+            let
+                newHue = clamp 0.0 360.0 (state.hue - hueStep)
+            in
+            ( State { state | hue = newHue }
+            , Just (HueChanged newHue)
+            )
+
+
+-- SUBSCRIPTIONS
+
+
+{-| When the wheel is being dragged, subscribe to mouse move and
+mouse up events for smooth drag tracking. The move handler computes
+a hue delta from the drag start position, converting horizontal
+pixel displacement into degrees using the configured wheel size.
+One full wheel diameter of horizontal movement corresponds to 360
+degrees of hue change. -}
+subscriptions : Config -> (Msg -> msg) -> State -> Sub msg
+subscriptions config toMsg (State state) =
+    if state.isDragging then
+        Sub.batch
+            [ Browser.Events.onMouseUp (Decode.succeed (toMsg StopDrag))
+            , Browser.Events.onMouseMove
+                (Decode.field "clientX" Decode.float
+                    |> Decode.map (\clientX ->
+                        let
+                            delta = clientX - state.dragStartClientX
+                            hueDelta = delta / config.wheelSize * 360.0
+                        in
+                        toMsg (UpdateHue (state.dragStartHue + hueDelta))
+                    )
+                )
+            ]
+    else
+        Sub.none
+
+
+-- QUERIES
+
+
+{-| Get the current hue value in degrees (0-360). -}
+hue : State -> Float
+hue (State state) =
+    state.hue
+
+
+{-| Whether the wheel is currently being dragged. -}
+isDragging : State -> Bool
+isDragging (State state) =
+    state.isDragging
+
+
+-- VIEW
+
+
+{-| Render the color wheel with conic gradient background and a thumb
+positioned along the hue ring. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        hueDegrees = state.hue
+        angleRad = hueDegrees * pi / 180.0
+
+        wheelAttrs =
+            [ Attr.id config.id
+            , Attr.style "position" "relative"
+            , Attr.style "background" Gradient.conicHueGradient
+            , Attr.style "border-radius" "50%"
+            , Events.on "mousedown"
+                (Decode.field "clientX" Decode.float
+                    |> Decode.map (\clientX -> viewCfg.toMsg (StartDrag clientX))
+                )
+            ]
+
+        thumbAttrs =
+            [ Attr.attribute "role" "slider"
+            , Attr.id (config.id ++ "-thumb")
+            , Attr.attribute "aria-valuemin" "0"
+            , Attr.attribute "aria-valuemax" "360"
+            , Attr.attribute "aria-valuenow" (String.fromFloat state.hue)
+            , Attr.attribute "aria-label" "Hue"
+            , Attr.attribute "aria-disabled" (boolStr config.disabled)
+            , Attr.tabindex 0
+            , wheelKeyDown viewCfg
+            , Attr.style "position" "absolute"
+            , Attr.style "top" (String.fromFloat (50.0 - 45.0 * cos angleRad) ++ "%")
+            , Attr.style "left" (String.fromFloat (50.0 + 45.0 * sin angleRad) ++ "%")
+            ]
+    in
+    Html.div []
+        [ viewCfg.renderWheel wheelAttrs
+            (viewCfg.renderThumb thumbAttrs)
+        ]
+
+
+wheelKeyDown : ViewConfig msg -> Html.Attribute msg
+wheelKeyDown viewCfg =
+    Events.preventDefaultOn "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen (matchWheelKey viewCfg.toMsg)
+        )
+
+
+matchWheelKey : (Msg -> msg) -> Int -> Decode.Decoder ( msg, Bool )
+matchWheelKey toMsg keyCode =
+    let
+        bindings =
+            [ ( 39, IncrementHue )
+            , ( 38, IncrementHue )
+            , ( 37, DecrementHue )
+            , ( 40, DecrementHue )
+            ]
+    in
+    matchKeyBinding toMsg bindings keyCode
+
+
+matchKeyBinding : (Msg -> msg) -> List ( Int, Msg ) -> Int -> Decode.Decoder ( msg, Bool )
+matchKeyBinding toMsg bindings keyCode =
+    case bindings of
+        [] ->
+            Decode.fail "No matching key"
+
+        ( code, msg ) :: rest ->
+            if code == keyCode then
+                Decode.succeed ( toMsg msg, True )
+            else
+                matchKeyBinding toMsg rest keyCode
+
+
+boolStr : Bool -> String
+boolStr val =
+    if val then "true" else "false"
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple color wheel builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (WheelBuilder msg -> WheelBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias WheelBuilder msg =
+    { id : String
+    , color : Color
+    , disabled : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , renderWheel : Maybe (List (Html.Attribute msg) -> Html.Html msg -> Html.Html msg)
+    , renderThumb : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a color wheel with sensible defaults. The positional argument
+is the component `id`. -}
+simple : String -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , color = Channel.defaultColor
+            , disabled = False
+            , toMsg = Nothing
+            , renderWheel = Nothing
+            , renderThumb = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        wheelRenderer =
+            Maybe.withDefault defaultRenderWheel builder.renderWheel
+
+        thumbRenderer =
+            Maybe.withDefault defaultRenderThumb builder.renderThumb
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , color = builder.color
+                    , disabled = builder.disabled
+                    , wheelSize = 200.0
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , renderWheel = wheelRenderer
+                    , renderThumb = thumbRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            let
+                (State stateRec) = state
+                hueDegrees = stateRec.hue
+                angleRad = hueDegrees * pi / 180.0
+            in
+            Html.div builder.htmlAttributes
+                [ wheelRenderer
+                    [ Attr.id builder.id
+                    , Attr.style "position" "relative"
+                    , Attr.style "background" Gradient.conicHueGradient
+                    , Attr.style "border-radius" "50%"
+                    ]
+                    (thumbRenderer
+                        [ Attr.attribute "role" "slider"
+                        , Attr.id (builder.id ++ "-thumb")
+                        , Attr.attribute "aria-valuemin" "0"
+                        , Attr.attribute "aria-valuemax" "360"
+                        , Attr.attribute "aria-valuenow" (String.fromFloat stateRec.hue)
+                        , Attr.attribute "aria-label" "Hue"
+                        , Attr.attribute "aria-disabled" (boolStr builder.disabled)
+                        , Attr.tabindex 0
+                        , Attr.style "position" "absolute"
+                        , Attr.style "top" (String.fromFloat (50.0 - 45.0 * cos angleRad) ++ "%")
+                        , Attr.style "left" (String.fromFloat (50.0 + 45.0 * sin angleRad) ++ "%")
+                        ]
+                    )
+                ]
+
+
+{-| Default wheel renderer: a circular div with the conic hue gradient. -}
+defaultRenderWheel : List (Html.Attribute msg) -> Html.Html msg -> Html.Html msg
+defaultRenderWheel attrs thumb =
+    Html.div
+        (attrs
+            ++ [ Attr.style "width" "200px"
+               , Attr.style "height" "200px"
+               ]
+        )
+        [ thumb ]
+
+
+{-| Default thumb renderer: a small circle indicator on the hue ring. -}
+defaultRenderThumb : List (Html.Attribute msg) -> Html.Html msg
+defaultRenderThumb attrs =
+    Html.div
+        (attrs
+            ++ [ Attr.style "width" "16px"
+               , Attr.style "height" "16px"
+               , Attr.style "border-radius" "50%"
+               , Attr.style "background" "white"
+               , Attr.style "border" "2px solid rgba(0,0,0,0.3)"
+               , Attr.style "transform" "translate(-50%, -50%)"
+               , Attr.style "cursor" "pointer"
+               ]
+        )
+        []
+
+
+{-| Set the color context for the wheel. -}
+simpleColor : Color -> SimpleAttribute msg
+simpleColor c =
+    SimpleAttribute (\b -> { b | color = c })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Disable the wheel. -}
+simpleDisabled : SimpleAttribute msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | disabled = True })
+
+
+{-| Override the wheel renderer. -}
+simpleRenderWheel : (List (Html.Attribute msg) -> Html.Html msg -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderWheel fn =
+    SimpleAttribute (\b -> { b | renderWheel = Just fn })
+
+
+{-| Override the thumb renderer. -}
+simpleRenderThumb : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderThumb fn =
+    SimpleAttribute (\b -> { b | renderThumb = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

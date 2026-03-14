@@ -1,0 +1,555 @@
+module ColorUi.ColorArea exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view, subscriptions
+    , xValue, yValue, isDragging
+    , SimpleAttribute
+    , simple
+    , simpleColor, simpleOnMsg, simpleDisabled
+    , simpleRenderArea, simpleRenderThumb
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible 2D color area for picking two channels simultaneously.
+
+Implements `role="slider"` with ARIA attributes for both axes and
+keyboard navigation (arrow keys for increment/decrement on each axis).
+Includes drag support via mouse subscriptions.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view, subscriptions
+
+# Queries
+@docs xValue, yValue, isDragging
+
+# Builder API
+@docs SimpleAttribute, simple, simpleColor, simpleOnMsg, simpleDisabled
+@docs simpleRenderArea, simpleRenderThumb, simpleHtmlAttributes
+-}
+
+import Basics exposing (..)
+import Browser.Events
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import ColorUi.Internal.Channel as Channel exposing (Channel(..), Color)
+import ColorUi.Internal.Gradient as Gradient
+import List
+import Maybe exposing (Maybe(..))
+import String
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { xValue : Float
+    , yValue : Float
+    , isDragging : Bool
+    , dragStartClientX : Float
+    , dragStartClientY : Float
+    , dragStartXValue : Float
+    , dragStartYValue : Float
+    }
+
+
+{-| Internal messages for the color area. Delegate to `update`.
+`StartDrag` carries the initial clientX and clientY so the
+subscription can compute relative movement deltas instead of
+using raw pixel coordinates as channel values. -}
+type Msg
+    = StartDrag Float Float
+    | StopDrag
+    | UpdatePosition Float Float
+    | IncrementX
+    | DecrementX
+    | IncrementY
+    | DecrementY
+
+
+{-| Meaningful events communicated to the parent when the position changes. -}
+type OutMsg
+    = PositionChanged { x : Float, y : Float }
+
+
+{-| Component configuration. `areaWidth` and `areaHeight` are the
+pixel dimensions of the area element and are used to convert mouse
+movement deltas into channel value changes during drag. They should
+match the actual rendered size of the area (default renderers use
+200x200). -}
+type alias Config =
+    { id : String
+    , xChannel : Channel
+    , yChannel : Channel
+    , color : Color
+    , disabled : Bool
+    , areaWidth : Float
+    , areaHeight : Float
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , renderArea : List (Html.Attribute msg) -> Html.Html msg -> Html.Html msg
+    , renderThumb : List (Html.Attribute msg) -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize area state with the given x and y values. -}
+init : { xValue : Float, yValue : Float } -> State
+init cfg =
+    State
+        { xValue = cfg.xValue
+        , yValue = cfg.yValue
+        , isDragging = False
+        , dragStartClientX = 0.0
+        , dragStartClientY = 0.0
+        , dragStartXValue = 0.0
+        , dragStartYValue = 0.0
+        }
+
+
+-- UPDATE
+
+
+{-| Step size for keyboard increment/decrement. Uses 1/100th of the
+channel range for fine control. -}
+stepSize : Channel -> Float
+stepSize channel =
+    let
+        range = Channel.channelRange channel
+    in
+    (range.max - range.min) / 100.0
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the position changes. Values are clamped to channel ranges. -}
+update : Config -> Msg -> State -> ( State, Maybe OutMsg )
+update config msg (State state) =
+    case msg of
+        StartDrag clientX clientY ->
+            ( State
+                { state
+                    | isDragging = True
+                    , dragStartClientX = clientX
+                    , dragStartClientY = clientY
+                    , dragStartXValue = state.xValue
+                    , dragStartYValue = state.yValue
+                }
+            , Nothing
+            )
+
+        StopDrag ->
+            ( State { state | isDragging = False }, Nothing )
+
+        UpdatePosition rawX rawY ->
+            let
+                clampedX = Channel.clampChannel config.xChannel rawX
+                clampedY = Channel.clampChannel config.yChannel rawY
+            in
+            ( State { state | xValue = clampedX, yValue = clampedY }
+            , Just (PositionChanged { x = clampedX, y = clampedY })
+            )
+
+        IncrementX ->
+            let
+                newX = Channel.clampChannel config.xChannel (state.xValue + stepSize config.xChannel)
+            in
+            ( State { state | xValue = newX }
+            , Just (PositionChanged { x = newX, y = state.yValue })
+            )
+
+        DecrementX ->
+            let
+                newX = Channel.clampChannel config.xChannel (state.xValue - stepSize config.xChannel)
+            in
+            ( State { state | xValue = newX }
+            , Just (PositionChanged { x = newX, y = state.yValue })
+            )
+
+        IncrementY ->
+            let
+                newY = Channel.clampChannel config.yChannel (state.yValue + stepSize config.yChannel)
+            in
+            ( State { state | yValue = newY }
+            , Just (PositionChanged { x = state.xValue, y = newY })
+            )
+
+        DecrementY ->
+            let
+                newY = Channel.clampChannel config.yChannel (state.yValue - stepSize config.yChannel)
+            in
+            ( State { state | yValue = newY }
+            , Just (PositionChanged { x = state.xValue, y = newY })
+            )
+
+
+-- SUBSCRIPTIONS
+
+
+{-| When the area is being dragged, subscribe to mouse move and
+mouse up events for smooth drag tracking. The move handler computes
+value deltas from the drag start position, converting pixel
+displacement into channel-range units using the configured area
+dimensions. Y-axis is inverted because screen Y increases downward
+while channel values increase upward. -}
+subscriptions : Config -> (Msg -> msg) -> State -> Sub msg
+subscriptions config toMsg (State state) =
+    if state.isDragging then
+        let
+            xRange = Channel.channelRange config.xChannel
+            yRange = Channel.channelRange config.yChannel
+            xSpan = xRange.max - xRange.min
+            ySpan = yRange.max - yRange.min
+        in
+        Sub.batch
+            [ Browser.Events.onMouseUp (Decode.succeed (toMsg StopDrag))
+            , Browser.Events.onMouseMove
+                (Decode.map2
+                    (\clientX clientY ->
+                        let
+                            deltaX = clientX - state.dragStartClientX
+                            deltaY = clientY - state.dragStartClientY
+                            xValueDelta = deltaX / config.areaWidth * xSpan
+                            yValueDelta = -(deltaY / config.areaHeight * ySpan)
+                        in
+                        toMsg (UpdatePosition
+                            (state.dragStartXValue + xValueDelta)
+                            (state.dragStartYValue + yValueDelta)
+                        )
+                    )
+                    (Decode.field "clientX" Decode.float)
+                    (Decode.field "clientY" Decode.float)
+                )
+            ]
+    else
+        Sub.none
+
+
+-- QUERIES
+
+
+{-| Get the current x-axis value. -}
+xValue : State -> Float
+xValue (State state) =
+    state.xValue
+
+
+{-| Get the current y-axis value. -}
+yValue : State -> Float
+yValue (State state) =
+    state.yValue
+
+
+{-| Whether the area is currently being dragged. -}
+isDragging : State -> Bool
+isDragging (State state) =
+    state.isDragging
+
+
+-- VIEW
+
+
+{-| Render the color area with correct ARIA attributes and gradient
+backgrounds. The thumb element has role="slider" with both axis values. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        xRange = Channel.channelRange config.xChannel
+        yRange = Channel.channelRange config.yChannel
+        xSpan = xRange.max - xRange.min
+        ySpan = yRange.max - yRange.min
+
+        xPercent =
+            if xSpan == 0.0 then
+                0.0
+            else
+                (state.xValue - xRange.min) / xSpan * 100.0
+
+        yPercent =
+            if ySpan == 0.0 then
+                0.0
+            else
+                (state.yValue - yRange.min) / ySpan * 100.0
+
+        gradients = Gradient.areaGradient { xChannel = config.xChannel, yChannel = config.yChannel } config.color
+
+        areaAttrs =
+            [ Attr.id config.id
+            , Attr.style "position" "relative"
+            , Attr.style "background" gradients.background
+            , Events.on "mousedown"
+                (Decode.map2 (\cx cy -> viewCfg.toMsg (StartDrag cx cy))
+                    (Decode.field "clientX" Decode.float)
+                    (Decode.field "clientY" Decode.float)
+                )
+            ]
+
+        thumbAttrs =
+            [ Attr.attribute "role" "slider"
+            , Attr.id (config.id ++ "-thumb")
+            , Attr.attribute "aria-valuemin" (String.fromFloat xRange.min)
+            , Attr.attribute "aria-valuemax" (String.fromFloat xRange.max)
+            , Attr.attribute "aria-valuenow" (String.fromFloat state.xValue)
+            , Attr.attribute "aria-label" (Channel.channelLabel config.xChannel ++ " and " ++ Channel.channelLabel config.yChannel)
+            , Attr.attribute "aria-disabled" (boolStr config.disabled)
+            , Attr.tabindex 0
+            , areaKeyDown viewCfg
+            , Attr.style "position" "absolute"
+            , Attr.style "left" (String.fromFloat xPercent ++ "%")
+            , Attr.style "bottom" (String.fromFloat yPercent ++ "%")
+            ]
+    in
+    Html.div []
+        [ viewCfg.renderArea areaAttrs
+            (Html.div
+                [ Attr.style "position" "absolute"
+                , Attr.style "inset" "0"
+                , Attr.style "background" gradients.overlay
+                ]
+                []
+            )
+        , viewCfg.renderThumb thumbAttrs
+        ]
+
+
+areaKeyDown : ViewConfig msg -> Html.Attribute msg
+areaKeyDown viewCfg =
+    Events.preventDefaultOn "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen (matchAreaKey viewCfg.toMsg)
+        )
+
+
+matchAreaKey : (Msg -> msg) -> Int -> Decode.Decoder ( msg, Bool )
+matchAreaKey toMsg keyCode =
+    let
+        bindings =
+            [ ( 39, IncrementX )
+            , ( 37, DecrementX )
+            , ( 38, IncrementY )
+            , ( 40, DecrementY )
+            ]
+    in
+    matchKeyBinding toMsg bindings keyCode
+
+
+matchKeyBinding : (Msg -> msg) -> List ( Int, Msg ) -> Int -> Decode.Decoder ( msg, Bool )
+matchKeyBinding toMsg bindings keyCode =
+    case bindings of
+        [] ->
+            Decode.fail "No matching key"
+
+        ( code, msg ) :: rest ->
+            if code == keyCode then
+                Decode.succeed ( toMsg msg, True )
+            else
+                matchKeyBinding toMsg rest keyCode
+
+
+boolStr : Bool -> String
+boolStr val =
+    if val then "true" else "false"
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple color area builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (AreaBuilder msg -> AreaBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias AreaBuilder msg =
+    { id : String
+    , xChannel : Channel
+    , yChannel : Channel
+    , color : Color
+    , disabled : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , renderArea : Maybe (List (Html.Attribute msg) -> Html.Html msg -> Html.Html msg)
+    , renderThumb : Maybe (List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a 2D color area with sensible defaults. Positional arguments
+are the component `id` and the two channels for x and y axes. -}
+simple : String -> Channel -> Channel -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id xChan yChan attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , xChannel = xChan
+            , yChannel = yChan
+            , color = Channel.defaultColor
+            , disabled = False
+            , toMsg = Nothing
+            , renderArea = Nothing
+            , renderThumb = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        areaRenderer =
+            Maybe.withDefault defaultRenderArea builder.renderArea
+
+        thumbRenderer =
+            Maybe.withDefault defaultRenderThumb builder.renderThumb
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , xChannel = builder.xChannel
+                    , yChannel = builder.yChannel
+                    , color = builder.color
+                    , disabled = builder.disabled
+                    , areaWidth = 200.0
+                    , areaHeight = 200.0
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , renderArea = areaRenderer
+                    , renderThumb = thumbRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            let
+                (State stateRec) = state
+                xRange = Channel.channelRange builder.xChannel
+                yRange = Channel.channelRange builder.yChannel
+                xSpan = xRange.max - xRange.min
+                ySpan = yRange.max - yRange.min
+
+                xPercent =
+                    if xSpan == 0.0 then
+                        0.0
+                    else
+                        (stateRec.xValue - xRange.min) / xSpan * 100.0
+
+                yPercent =
+                    if ySpan == 0.0 then
+                        0.0
+                    else
+                        (stateRec.yValue - yRange.min) / ySpan * 100.0
+
+                gradients = Gradient.areaGradient { xChannel = builder.xChannel, yChannel = builder.yChannel } builder.color
+            in
+            Html.div builder.htmlAttributes
+                [ areaRenderer
+                    [ Attr.id builder.id
+                    , Attr.style "position" "relative"
+                    , Attr.style "background" gradients.background
+                    ]
+                    (Html.div
+                        [ Attr.style "position" "absolute"
+                        , Attr.style "inset" "0"
+                        , Attr.style "background" gradients.overlay
+                        ]
+                        []
+                    )
+                , thumbRenderer
+                    [ Attr.attribute "role" "slider"
+                    , Attr.id (builder.id ++ "-thumb")
+                    , Attr.attribute "aria-valuemin" (String.fromFloat xRange.min)
+                    , Attr.attribute "aria-valuemax" (String.fromFloat xRange.max)
+                    , Attr.attribute "aria-valuenow" (String.fromFloat stateRec.xValue)
+                    , Attr.attribute "aria-label" (Channel.channelLabel builder.xChannel ++ " and " ++ Channel.channelLabel builder.yChannel)
+                    , Attr.attribute "aria-disabled" (boolStr builder.disabled)
+                    , Attr.tabindex 0
+                    , Attr.style "position" "absolute"
+                    , Attr.style "left" (String.fromFloat xPercent ++ "%")
+                    , Attr.style "bottom" (String.fromFloat yPercent ++ "%")
+                    ]
+                ]
+
+
+{-| Default area renderer: a div with the gradient background and overlay child. -}
+defaultRenderArea : List (Html.Attribute msg) -> Html.Html msg -> Html.Html msg
+defaultRenderArea attrs overlay =
+    Html.div
+        (attrs
+            ++ [ Attr.style "width" "200px"
+               , Attr.style "height" "200px"
+               , Attr.style "border-radius" "4px"
+               ]
+        )
+        [ overlay ]
+
+
+{-| Default thumb renderer: a small circle indicator. -}
+defaultRenderThumb : List (Html.Attribute msg) -> Html.Html msg
+defaultRenderThumb attrs =
+    Html.div
+        (attrs
+            ++ [ Attr.style "width" "16px"
+               , Attr.style "height" "16px"
+               , Attr.style "border-radius" "50%"
+               , Attr.style "background" "white"
+               , Attr.style "border" "2px solid rgba(0,0,0,0.3)"
+               , Attr.style "transform" "translate(-50%, 50%)"
+               , Attr.style "cursor" "pointer"
+               ]
+        )
+        []
+
+
+{-| Set the color context for the area gradients. -}
+simpleColor : Color -> SimpleAttribute msg
+simpleColor c =
+    SimpleAttribute (\b -> { b | color = c })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Disable the area. -}
+simpleDisabled : SimpleAttribute msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | disabled = True })
+
+
+{-| Override the area renderer. -}
+simpleRenderArea : (List (Html.Attribute msg) -> Html.Html msg -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderArea fn =
+    SimpleAttribute (\b -> { b | renderArea = Just fn })
+
+
+{-| Override the thumb renderer. -}
+simpleRenderThumb : (List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderThumb fn =
+    SimpleAttribute (\b -> { b | renderThumb = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

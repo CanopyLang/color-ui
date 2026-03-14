@@ -1,0 +1,266 @@
+module Test.ColorPicker exposing (main)
+
+import ColorUi.ColorPicker as ColorPicker
+import ColorUi.ColorArea as ColorArea
+import ColorUi.ColorSlider as ColorSlider
+import ColorUi.ColorField as ColorField
+import ColorUi.Internal.Channel as Channel exposing (Channel(..))
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+import Maybe exposing (Maybe(..))
+
+
+main : Test
+main =
+    describe "ColorUi.ColorPicker"
+        [ initTests
+        , updateTests
+        , queryTests
+        , compositeTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+red : Channel.Color
+red =
+    { red = 1.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+
+
+green : Channel.Color
+green =
+    { red = 0.0, green = 1.0, blue = 0.0, alpha = 1.0 }
+
+
+sampleConfig : ColorPicker.Config
+sampleConfig =
+    { id = "test-picker"
+    , showAlpha = True
+    , showField = True
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init color matches input" <| \_ ->
+            let
+                state = ColorPicker.init { color = red }
+            in
+            Expect.equal (ColorPicker.color state) red
+        , test "init with green" <| \_ ->
+            let
+                state = ColorPicker.init { color = green }
+            in
+            Expect.equal (ColorPicker.color state) green
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "SetColor changes color" <| \_ ->
+            let
+                state = ColorPicker.init { color = red }
+                ( newState, _ ) = ColorPicker.update sampleConfig (ColorPicker.SetColor green) state
+            in
+            Expect.equal (ColorPicker.color newState) green
+        , test "SetColor produces ColorChanged" <| \_ ->
+            let
+                state = ColorPicker.init { color = red }
+                ( _, outMsg ) = ColorPicker.update sampleConfig (ColorPicker.SetColor green) state
+            in
+            Expect.equal outMsg (Just (ColorPicker.ColorChanged green))
+        , test "HueSliderMsg StartDrag produces Nothing" <| \_ ->
+            let
+                state = ColorPicker.init { color = red }
+                ( _, outMsg ) = ColorPicker.update sampleConfig (ColorPicker.HueSliderMsg (ColorSlider.StartDrag 100.0)) state
+            in
+            Expect.equal outMsg Nothing
+        , test "HueSliderMsg UpdateValue produces ColorChanged" <| \_ ->
+            let
+                state = ColorPicker.init { color = red }
+                ( _, outMsg ) = ColorPicker.update sampleConfig (ColorPicker.HueSliderMsg (ColorSlider.UpdateValue 120.0)) state
+            in
+            case outMsg of
+                Just (ColorPicker.ColorChanged _) ->
+                    Expect.pass
+
+                Nothing ->
+                    Expect.fail "Expected ColorChanged"
+        , test "AlphaSliderMsg UpdateValue produces ColorChanged" <| \_ ->
+            let
+                state = ColorPicker.init { color = red }
+                ( _, outMsg ) = ColorPicker.update sampleConfig (ColorPicker.AlphaSliderMsg (ColorSlider.UpdateValue 0.5)) state
+            in
+            case outMsg of
+                Just (ColorPicker.ColorChanged c) ->
+                    Expect.within (Expect.Absolute 0.01) c.alpha 0.5
+
+                Nothing ->
+                    Expect.fail "Expected ColorChanged with alpha"
+        , test "AreaMsg UpdatePosition produces ColorChanged" <| \_ ->
+            let
+                state = ColorPicker.init { color = red }
+                ( _, outMsg ) = ColorPicker.update sampleConfig (ColorPicker.AreaMsg (ColorArea.UpdatePosition 0.5 0.5)) state
+            in
+            case outMsg of
+                Just (ColorPicker.ColorChanged _) ->
+                    Expect.pass
+
+                Nothing ->
+                    Expect.fail "Expected ColorChanged from area"
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "color returns current color" <| \_ ->
+            Expect.equal (ColorPicker.color (ColorPicker.init { color = red })) red
+        , test "areaState is accessible" <| \_ ->
+            let
+                _ = ColorPicker.areaState (ColorPicker.init { color = red })
+            in
+            Expect.pass
+        , test "hueSliderState is accessible" <| \_ ->
+            let
+                _ = ColorPicker.hueSliderState (ColorPicker.init { color = red })
+            in
+            Expect.pass
+        , test "alphaSliderState is accessible" <| \_ ->
+            let
+                _ = ColorPicker.alphaSliderState (ColorPicker.init { color = red })
+            in
+            Expect.pass
+        , test "fieldState is accessible" <| \_ ->
+            let
+                _ = ColorPicker.fieldState (ColorPicker.init { color = red })
+            in
+            Expect.pass
+        ]
+
+
+compositeTests : Test
+compositeTests =
+    describe "composite behavior"
+        [ test "setting hue changes color" <| \_ ->
+            let
+                state = ColorPicker.init { color = red }
+                ( newState, _ ) = ColorPicker.update sampleConfig (ColorPicker.HueSliderMsg (ColorSlider.UpdateValue 120.0)) state
+                c = ColorPicker.color newState
+            in
+            Expect.notEqual c.green 0.0
+        , test "setting alpha changes alpha" <| \_ ->
+            let
+                state = ColorPicker.init { color = red }
+                ( newState, _ ) = ColorPicker.update sampleConfig (ColorPicker.AlphaSliderMsg (ColorSlider.UpdateValue 0.3)) state
+            in
+            Expect.within (Expect.Absolute 0.01) (ColorPicker.color newState).alpha 0.3
+        , test "SetColor updates all sub-states" <| \_ ->
+            let
+                state = ColorPicker.init { color = red }
+                ( newState, _ ) = ColorPicker.update sampleConfig (ColorPicker.SetColor green) state
+                hueVal = ColorSlider.channelValue (ColorPicker.hueSliderState newState)
+            in
+            Expect.within (Expect.Absolute 1.0) hueVal 120.0
+        , test "field submit with valid color updates picker" <| \_ ->
+            let
+                state = ColorPicker.init { color = red }
+                ( setInput, _ ) = ColorPicker.update sampleConfig (ColorPicker.FieldMsg (ColorField.SetInput "#00ff00")) state
+                ( submitted, outMsg ) = ColorPicker.update sampleConfig (ColorPicker.FieldMsg ColorField.Submit) setInput
+            in
+            case outMsg of
+                Just (ColorPicker.ColorChanged c) ->
+                    Expect.within (Expect.Absolute 0.01) c.green 1.0
+
+                Nothing ->
+                    Expect.fail "Expected color change from field"
+        , test "field submit with invalid color does not change color" <| \_ ->
+            let
+                state = ColorPicker.init { color = red }
+                ( setInput, _ ) = ColorPicker.update sampleConfig (ColorPicker.FieldMsg (ColorField.SetInput "invalid")) state
+                ( _, outMsg ) = ColorPicker.update sampleConfig (ColorPicker.FieldMsg ColorField.Submit) setInput
+            in
+            Expect.equal outMsg Nothing
+        ]
+
+
+sampleViewCfg : ColorPicker.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , renderContainer = \attrs children -> Html.div attrs children
+    , renderArea = \attrs child -> Html.div attrs [ child ]
+    , renderHueSlider = \info attrs -> Html.div attrs []
+    , renderAlphaSlider = \info attrs -> Html.div attrs []
+    , renderSwatch = \info attrs -> Html.div attrs []
+    , renderField = \attrs -> Html.input attrs []
+    }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view renders with alpha and field" <| \_ ->
+            let
+                _ = ColorPicker.view sampleConfig sampleViewCfg (ColorPicker.init { color = red })
+            in
+            Expect.pass
+        , test "view renders without alpha" <| \_ ->
+            let
+                config = { sampleConfig | showAlpha = False }
+                _ = ColorPicker.view config sampleViewCfg (ColorPicker.init { color = red })
+            in
+            Expect.pass
+        , test "view renders without field" <| \_ ->
+            let
+                config = { sampleConfig | showField = False }
+                _ = ColorPicker.view config sampleViewCfg (ColorPicker.init { color = red })
+            in
+            Expect.pass
+        , test "view renders without alpha or field" <| \_ ->
+            let
+                config = { sampleConfig | showAlpha = False, showField = False }
+                _ = ColorPicker.view config sampleViewCfg (ColorPicker.init { color = red })
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static" <| \_ ->
+            let
+                _ = ColorPicker.simple "picker-1" [] (ColorPicker.init { color = red })
+            in
+            Expect.pass
+        , test "simple with onMsg renders" <| \_ ->
+            let
+                _ = ColorPicker.simple "picker-1"
+                        [ ColorPicker.simpleOnMsg identity
+                        , ColorPicker.simpleColor red
+                        ]
+                        (ColorPicker.init { color = red })
+            in
+            Expect.pass
+        , test "simple with showAlpha False" <| \_ ->
+            let
+                _ = ColorPicker.simple "picker-1"
+                        [ ColorPicker.simpleOnMsg identity
+                        , ColorPicker.simpleShowAlpha False
+                        ]
+                        (ColorPicker.init { color = red })
+            in
+            Expect.pass
+        , test "simple with showField False" <| \_ ->
+            let
+                _ = ColorPicker.simple "picker-1"
+                        [ ColorPicker.simpleOnMsg identity
+                        , ColorPicker.simpleShowField False
+                        ]
+                        (ColorPicker.init { color = red })
+            in
+            Expect.pass
+        ]

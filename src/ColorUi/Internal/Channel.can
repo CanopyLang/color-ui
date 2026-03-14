@@ -1,0 +1,456 @@
+module ColorUi.Internal.Channel exposing
+    ( Channel(..)
+    , Color, HslColor
+    , getChannel, setChannel
+    , channelRange, channelLabel
+    , rgbToHsl, hslToRgb
+    , colorToHex, hexToColor
+    , colorToCssRgba
+    , clampChannel
+    , defaultColor
+    )
+
+{-| Channel type for extracting and setting individual color components,
+plus color conversion utilities used throughout the color-ui package.
+
+All RGB channels use Float values in the range 0.0 to 1.0.
+HSL hue uses 0.0 to 360.0 (degrees), saturation and lightness use 0.0 to 1.0.
+
+# Types
+@docs Channel, Color, HslColor
+
+# Channel Operations
+@docs getChannel, setChannel, channelRange, channelLabel, clampChannel
+
+# Conversions
+@docs rgbToHsl, hslToRgb, colorToHex, hexToColor, colorToCssRgba
+
+# Defaults
+@docs defaultColor
+-}
+
+import Basics exposing (..)
+import Char
+import List
+import Maybe exposing (Maybe(..))
+import String
+
+
+-- TYPES
+
+
+{-| Identifies a single color channel for use in sliders, areas, and
+gradient generation. RGB channels operate on the 0.0-1.0 range, Hue
+operates on 0.0-360.0, and Saturation/Lightness on 0.0-1.0. -}
+type Channel
+    = Red
+    | Green
+    | Blue
+    | Alpha
+    | Hue
+    | Saturation
+    | Lightness
+
+
+{-| RGBA color with all channels in the range 0.0 to 1.0. -}
+type alias Color =
+    { red : Float
+    , green : Float
+    , blue : Float
+    , alpha : Float
+    }
+
+
+{-| HSLA color with hue in 0.0-360.0 (degrees), saturation and lightness
+in 0.0-1.0, alpha in 0.0-1.0. -}
+type alias HslColor =
+    { hue : Float
+    , saturation : Float
+    , lightness : Float
+    , alpha : Float
+    }
+
+
+-- DEFAULTS
+
+
+{-| Opaque black, used as a fallback when no color is provided. -}
+defaultColor : Color
+defaultColor =
+    { red = 0.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+
+
+-- CHANNEL OPERATIONS
+
+
+{-| Extract the value of a specific channel from an RGB color.
+For Hue, Saturation, and Lightness channels the color is first
+converted to HSL. -}
+getChannel : Channel -> Color -> Float
+getChannel channel color =
+    case channel of
+        Red ->
+            color.red
+
+        Green ->
+            color.green
+
+        Blue ->
+            color.blue
+
+        Alpha ->
+            color.alpha
+
+        Hue ->
+            (rgbToHsl color).hue
+
+        Saturation ->
+            (rgbToHsl color).saturation
+
+        Lightness ->
+            (rgbToHsl color).lightness
+
+
+{-| Set the value of a specific channel on an RGB color, returning
+a new color. For HSL channels the color is converted to HSL, the
+channel is set, and the result is converted back to RGB. -}
+setChannel : Channel -> Float -> Color -> Color
+setChannel channel val color =
+    case channel of
+        Red ->
+            { color | red = clamp 0.0 1.0 val }
+
+        Green ->
+            { color | green = clamp 0.0 1.0 val }
+
+        Blue ->
+            { color | blue = clamp 0.0 1.0 val }
+
+        Alpha ->
+            { color | alpha = clamp 0.0 1.0 val }
+
+        Hue ->
+            let
+                hslC = rgbToHsl color
+                updated = { hslC | hue = clamp 0.0 360.0 val }
+            in
+            hslToRgb updated
+
+        Saturation ->
+            let
+                hslC = rgbToHsl color
+                updated = { hslC | saturation = clamp 0.0 1.0 val }
+            in
+            hslToRgb updated
+
+        Lightness ->
+            let
+                hslC = rgbToHsl color
+                updated = { hslC | lightness = clamp 0.0 1.0 val }
+            in
+            hslToRgb updated
+
+
+{-| The valid numeric range for a given channel. -}
+channelRange : Channel -> { min : Float, max : Float }
+channelRange channel =
+    case channel of
+        Red ->
+            { min = 0.0, max = 1.0 }
+
+        Green ->
+            { min = 0.0, max = 1.0 }
+
+        Blue ->
+            { min = 0.0, max = 1.0 }
+
+        Alpha ->
+            { min = 0.0, max = 1.0 }
+
+        Hue ->
+            { min = 0.0, max = 360.0 }
+
+        Saturation ->
+            { min = 0.0, max = 1.0 }
+
+        Lightness ->
+            { min = 0.0, max = 1.0 }
+
+
+{-| A human-readable label for the channel, suitable for ARIA labels. -}
+channelLabel : Channel -> String
+channelLabel channel =
+    case channel of
+        Red -> "Red"
+        Green -> "Green"
+        Blue -> "Blue"
+        Alpha -> "Alpha"
+        Hue -> "Hue"
+        Saturation -> "Saturation"
+        Lightness -> "Lightness"
+
+
+{-| Clamp a value to the valid range for the given channel. -}
+clampChannel : Channel -> Float -> Float
+clampChannel channel val =
+    let
+        range = channelRange channel
+    in
+    clamp range.min range.max val
+
+
+-- COLOR CONVERSIONS
+
+
+{-| Convert an RGB color to HSL. The algorithm follows the standard
+RGB-to-HSL conversion with hue in degrees (0-360). -}
+rgbToHsl : Color -> HslColor
+rgbToHsl color =
+    let
+        r = color.red
+        g = color.green
+        b = color.blue
+        minC = min r (min g b)
+        maxC = max r (max g b)
+        delta = maxC - minC
+        l = (maxC + minC) / 2.0
+    in
+    if delta == 0.0 then
+        { hue = 0.0, saturation = 0.0, lightness = l, alpha = color.alpha }
+    else
+        computeHsl r g b maxC delta l color.alpha
+
+
+{-| Compute HSL for chromatic (non-gray) colors. -}
+computeHsl : Float -> Float -> Float -> Float -> Float -> Float -> Float -> HslColor
+computeHsl r g b maxC delta l a =
+    let
+        s =
+            if l < 0.5 then
+                delta / (2.0 * l)
+            else
+                delta / (2.0 - 2.0 * l)
+
+        rawH =
+            if r == maxC then
+                (g - b) / delta
+            else if g == maxC then
+                2.0 + (b - r) / delta
+            else
+                4.0 + (r - g) / delta
+
+        h =
+            let
+                deg = rawH * 60.0
+            in
+            if deg < 0.0 then
+                deg + 360.0
+            else
+                deg
+    in
+    { hue = h, saturation = s, lightness = l, alpha = a }
+
+
+{-| Convert an HSL color to RGB. Uses the standard HSL-to-RGB algorithm. -}
+hslToRgb : HslColor -> Color
+hslToRgb hslC =
+    let
+        h = hslC.hue
+        s = hslC.saturation
+        l = hslC.lightness
+    in
+    if s == 0.0 then
+        { red = l, green = l, blue = l, alpha = hslC.alpha }
+    else
+        let
+            q =
+                if l < 0.5 then
+                    l * (1.0 + s)
+                else
+                    l + s - l * s
+
+            p = 2.0 * l - q
+            hNorm = h / 360.0
+        in
+        { red = hueToRgb p q (hNorm + 1.0 / 3.0)
+        , green = hueToRgb p q hNorm
+        , blue = hueToRgb p q (hNorm - 1.0 / 3.0)
+        , alpha = hslC.alpha
+        }
+
+
+{-| Convert a hue segment to an RGB channel value. -}
+hueToRgb : Float -> Float -> Float -> Float
+hueToRgb p q rawT =
+    let
+        t =
+            if rawT < 0.0 then
+                rawT + 1.0
+            else if rawT > 1.0 then
+                rawT - 1.0
+            else
+                rawT
+    in
+    if t < 1.0 / 6.0 then
+        p + (q - p) * 6.0 * t
+    else if t < 1.0 / 2.0 then
+        q
+    else if t < 2.0 / 3.0 then
+        p + (q - p) * (2.0 / 3.0 - t) * 6.0
+    else
+        p
+
+
+-- HEX CONVERSIONS
+
+
+{-| Convert an RGB color to a 6-digit hex string with leading "#".
+Alpha is discarded. -}
+colorToHex : Color -> String
+colorToHex color =
+    "#"
+        ++ byteToHex (Basics.round (color.red * 255.0))
+        ++ byteToHex (Basics.round (color.green * 255.0))
+        ++ byteToHex (Basics.round (color.blue * 255.0))
+
+
+{-| Parse a hex color string into an RGB color. Supports formats:
+"#RGB", "#RGBA", "#RRGGBB", "#RRGGBBAA".
+Also accepts strings without the leading "#".
+Returns Nothing for invalid input. -}
+hexToColor : String -> Maybe Color
+hexToColor str =
+    let
+        hex =
+            if String.startsWith "#" str then
+                String.dropLeft 1 str
+            else
+                str
+    in
+    parseHexString hex
+
+
+{-| Convert an RGB color to a CSS rgba() string for use in inline styles
+and gradient generation. -}
+colorToCssRgba : Color -> String
+colorToCssRgba color =
+    let
+        ri = String.fromInt (Basics.round (color.red * 255.0))
+        gi = String.fromInt (Basics.round (color.green * 255.0))
+        bi = String.fromInt (Basics.round (color.blue * 255.0))
+    in
+    if color.alpha == 1.0 then
+        "rgb(" ++ ri ++ "," ++ gi ++ "," ++ bi ++ ")"
+    else
+        "rgba(" ++ ri ++ "," ++ gi ++ "," ++ bi ++ "," ++ String.fromFloat color.alpha ++ ")"
+
+
+-- HEX PARSING INTERNALS
+
+
+parseHexString : String -> Maybe Color
+parseHexString hex =
+    let
+        len = String.length hex
+    in
+    if len == 3 then
+        parseHex3 hex
+    else if len == 4 then
+        parseHex4 hex
+    else if len == 6 then
+        parseHex6 hex
+    else if len == 8 then
+        parseHex8 hex
+    else
+        Nothing
+
+
+parseHex3 : String -> Maybe Color
+parseHex3 hex =
+    Maybe.map3
+        (\r g b -> { red = expandNibble r, green = expandNibble g, blue = expandNibble b, alpha = 1.0 })
+        (hexCharAt 0 hex)
+        (hexCharAt 1 hex)
+        (hexCharAt 2 hex)
+
+
+parseHex4 : String -> Maybe Color
+parseHex4 hex =
+    Maybe.map4
+        (\r g b a -> { red = expandNibble r, green = expandNibble g, blue = expandNibble b, alpha = expandNibble a })
+        (hexCharAt 0 hex)
+        (hexCharAt 1 hex)
+        (hexCharAt 2 hex)
+        (hexCharAt 3 hex)
+
+
+parseHex6 : String -> Maybe Color
+parseHex6 hex =
+    Maybe.map3
+        (\r g b -> { red = toFloat r / 255.0, green = toFloat g / 255.0, blue = toFloat b / 255.0, alpha = 1.0 })
+        (hexByteAt 0 hex)
+        (hexByteAt 2 hex)
+        (hexByteAt 4 hex)
+
+
+parseHex8 : String -> Maybe Color
+parseHex8 hex =
+    Maybe.map4
+        (\r g b a -> { red = toFloat r / 255.0, green = toFloat g / 255.0, blue = toFloat b / 255.0, alpha = toFloat a / 255.0 })
+        (hexByteAt 0 hex)
+        (hexByteAt 2 hex)
+        (hexByteAt 4 hex)
+        (hexByteAt 6 hex)
+
+
+expandNibble : Int -> Float
+expandNibble n =
+    toFloat (n * 17) / 255.0
+
+
+hexCharAt : Int -> String -> Maybe Int
+hexCharAt idx str =
+    String.slice idx (idx + 1) str
+        |> String.toList
+        |> List.head
+        |> Maybe.andThen charToHex
+
+
+hexByteAt : Int -> String -> Maybe Int
+hexByteAt idx str =
+    Maybe.map2
+        (\hi lo -> hi * 16 + lo)
+        (hexCharAt idx str)
+        (hexCharAt (idx + 1) str)
+
+
+charToHex : Char -> Maybe Int
+charToHex c =
+    let
+        code = Char.toCode c
+    in
+    if code >= 48 && code <= 57 then
+        Just (code - 48)
+    else if code >= 65 && code <= 70 then
+        Just (code - 65 + 10)
+    else if code >= 97 && code <= 102 then
+        Just (code - 97 + 10)
+    else
+        Nothing
+
+
+byteToHex : Int -> String
+byteToHex n =
+    let
+        hi = n // 16
+        lo = remainderBy 16 n
+    in
+    String.fromChar (hexDigit hi) ++ String.fromChar (hexDigit lo)
+
+
+hexDigit : Int -> Char
+hexDigit n =
+    if n < 10 then
+        Char.fromCode (n + 48)
+    else
+        Char.fromCode (n - 10 + 97)

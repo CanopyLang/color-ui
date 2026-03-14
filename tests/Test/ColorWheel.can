@@ -1,0 +1,182 @@
+module Test.ColorWheel exposing (main)
+
+import ColorUi.ColorWheel as ColorWheel
+import ColorUi.Internal.Channel as Channel
+import Html
+import Test exposing (Test, describe, test)
+import Expect
+
+
+main : Test
+main =
+    describe "ColorUi.ColorWheel"
+        [ initTests
+        , updateTests
+        , queryTests
+        , viewTests
+        , simpleTests
+        ]
+
+
+sampleConfig : ColorWheel.Config
+sampleConfig =
+    { id = "test-wheel"
+    , color = { red = 1.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+    , disabled = False
+    , wheelSize = 200.0
+    }
+
+
+initTests : Test
+initTests =
+    describe "init"
+        [ test "init hue 180 returns 180" <| \_ ->
+            Expect.equal (ColorWheel.hue (ColorWheel.init { hue = 180.0 })) 180.0
+        , test "init hue 0 returns 0" <| \_ ->
+            Expect.equal (ColorWheel.hue (ColorWheel.init { hue = 0.0 })) 0.0
+        , test "init isDragging is False" <| \_ ->
+            Expect.equal (ColorWheel.isDragging (ColorWheel.init { hue = 180.0 })) False
+        , test "init clamps hue above 360" <| \_ ->
+            Expect.equal (ColorWheel.hue (ColorWheel.init { hue = 400.0 })) 360.0
+        , test "init clamps hue below 0" <| \_ ->
+            Expect.equal (ColorWheel.hue (ColorWheel.init { hue = -10.0 })) 0.0
+        ]
+
+
+updateTests : Test
+updateTests =
+    describe "update"
+        [ test "StartDrag sets isDragging" <| \_ ->
+            let
+                ( state, _ ) = ColorWheel.update sampleConfig (ColorWheel.StartDrag 100.0) (ColorWheel.init { hue = 180.0 })
+            in
+            Expect.equal (ColorWheel.isDragging state) True
+        , test "StopDrag clears isDragging" <| \_ ->
+            let
+                ( dragState, _ ) = ColorWheel.update sampleConfig (ColorWheel.StartDrag 100.0) (ColorWheel.init { hue = 180.0 })
+                ( state, _ ) = ColorWheel.update sampleConfig ColorWheel.StopDrag dragState
+            in
+            Expect.equal (ColorWheel.isDragging state) False
+        , test "UpdateHue sets hue" <| \_ ->
+            let
+                ( state, _ ) = ColorWheel.update sampleConfig (ColorWheel.UpdateHue 270.0) (ColorWheel.init { hue = 180.0 })
+            in
+            Expect.equal (ColorWheel.hue state) 270.0
+        , test "UpdateHue clamps to 360" <| \_ ->
+            let
+                ( state, _ ) = ColorWheel.update sampleConfig (ColorWheel.UpdateHue 400.0) (ColorWheel.init { hue = 180.0 })
+            in
+            Expect.equal (ColorWheel.hue state) 360.0
+        , test "UpdateHue clamps to 0" <| \_ ->
+            let
+                ( state, _ ) = ColorWheel.update sampleConfig (ColorWheel.UpdateHue -10.0) (ColorWheel.init { hue = 180.0 })
+            in
+            Expect.equal (ColorWheel.hue state) 0.0
+        , test "UpdateHue produces HueChanged" <| \_ ->
+            let
+                ( _, outMsg ) = ColorWheel.update sampleConfig (ColorWheel.UpdateHue 270.0) (ColorWheel.init { hue = 180.0 })
+            in
+            Expect.equal outMsg (Just (ColorWheel.HueChanged 270.0))
+        , test "IncrementHue increases by 1 degree" <| \_ ->
+            let
+                ( state, _ ) = ColorWheel.update sampleConfig ColorWheel.IncrementHue (ColorWheel.init { hue = 180.0 })
+            in
+            Expect.equal (ColorWheel.hue state) 181.0
+        , test "DecrementHue decreases by 1 degree" <| \_ ->
+            let
+                ( state, _ ) = ColorWheel.update sampleConfig ColorWheel.DecrementHue (ColorWheel.init { hue = 180.0 })
+            in
+            Expect.equal (ColorWheel.hue state) 179.0
+        , test "IncrementHue at 360 clamps" <| \_ ->
+            let
+                ( state, _ ) = ColorWheel.update sampleConfig ColorWheel.IncrementHue (ColorWheel.init { hue = 360.0 })
+            in
+            Expect.equal (ColorWheel.hue state) 360.0
+        , test "DecrementHue at 0 clamps" <| \_ ->
+            let
+                ( state, _ ) = ColorWheel.update sampleConfig ColorWheel.DecrementHue (ColorWheel.init { hue = 0.0 })
+            in
+            Expect.equal (ColorWheel.hue state) 0.0
+        , test "IncrementHue produces HueChanged" <| \_ ->
+            let
+                ( _, outMsg ) = ColorWheel.update sampleConfig ColorWheel.IncrementHue (ColorWheel.init { hue = 180.0 })
+            in
+            Expect.equal outMsg (Just (ColorWheel.HueChanged 181.0))
+        , test "StartDrag produces Nothing" <| \_ ->
+            let
+                ( _, outMsg ) = ColorWheel.update sampleConfig (ColorWheel.StartDrag 100.0) (ColorWheel.init { hue = 180.0 })
+            in
+            Expect.equal outMsg Nothing
+        ]
+
+
+queryTests : Test
+queryTests =
+    describe "queries"
+        [ test "hue returns initial hue" <| \_ ->
+            Expect.equal (ColorWheel.hue (ColorWheel.init { hue = 90.0 })) 90.0
+        , test "isDragging returns initial state" <| \_ ->
+            Expect.equal (ColorWheel.isDragging (ColorWheel.init { hue = 90.0 })) False
+        ]
+
+
+sampleViewCfg : ColorWheel.ViewConfig String
+sampleViewCfg =
+    { toMsg = \_ -> "msg"
+    , renderWheel = \attrs child -> Html.div attrs [ child ]
+    , renderThumb = \attrs -> Html.div attrs []
+    }
+
+
+viewTests : Test
+viewTests =
+    describe "view"
+        [ test "view renders" <| \_ ->
+            let
+                _ = ColorWheel.view sampleConfig sampleViewCfg (ColorWheel.init { hue = 180.0 })
+            in
+            Expect.pass
+        , test "view renders disabled" <| \_ ->
+            let
+                disabledConfig = { sampleConfig | disabled = True }
+                _ = ColorWheel.view disabledConfig sampleViewCfg (ColorWheel.init { hue = 180.0 })
+            in
+            Expect.pass
+        ]
+
+
+simpleTests : Test
+simpleTests =
+    describe "simple"
+        [ test "simple renders static" <| \_ ->
+            let
+                _ = ColorWheel.simple "wheel-1" [] (ColorWheel.init { hue = 180.0 })
+            in
+            Expect.pass
+        , test "simple with onMsg renders" <| \_ ->
+            let
+                _ = ColorWheel.simple "wheel-1"
+                        [ ColorWheel.simpleOnMsg identity
+                        , ColorWheel.simpleColor { red = 1.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+                        ]
+                        (ColorWheel.init { hue = 180.0 })
+            in
+            Expect.pass
+        , test "simple with disabled" <| \_ ->
+            let
+                _ = ColorWheel.simple "wheel-1"
+                        [ ColorWheel.simpleDisabled ]
+                        (ColorWheel.init { hue = 180.0 })
+            in
+            Expect.pass
+        , test "simple with hue 0" <| \_ ->
+            let
+                _ = ColorWheel.simple "wheel-1" [] (ColorWheel.init { hue = 0.0 })
+            in
+            Expect.pass
+        , test "simple with hue 360" <| \_ ->
+            let
+                _ = ColorWheel.simple "wheel-1" [] (ColorWheel.init { hue = 360.0 })
+            in
+            Expect.pass
+        ]

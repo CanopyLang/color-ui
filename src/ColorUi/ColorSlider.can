@@ -1,0 +1,497 @@
+module ColorUi.ColorSlider exposing
+    ( State, Msg(..), OutMsg(..)
+    , Config, ViewConfig
+    , init, update, view, subscriptions
+    , channelValue, isDragging
+    , SimpleAttribute
+    , simple
+    , simpleColor, simpleOnMsg, simpleDisabled
+    , simpleRenderTrack, simpleRenderThumb
+    , simpleHtmlAttributes
+    )
+
+{-| Accessible 1D color channel slider with gradient background.
+
+Implements `role="slider"` with `aria-valuemin`, `aria-valuemax`,
+`aria-valuenow` tracking and keyboard navigation (arrow keys for
+single-step, Home/End for min/max). Includes drag support via
+mouse subscriptions.
+
+# State
+@docs State, Msg, OutMsg
+
+# Configuration
+@docs Config, ViewConfig
+
+# TEA
+@docs init, update, view, subscriptions
+
+# Queries
+@docs channelValue, isDragging
+
+# Builder API
+@docs SimpleAttribute, simple, simpleColor, simpleOnMsg, simpleDisabled
+@docs simpleRenderTrack, simpleRenderThumb, simpleHtmlAttributes
+-}
+
+import Basics exposing (..)
+import Browser.Events
+import Html
+import Html.Attributes as Attr
+import Html.Events as Events
+import Json.Decode as Decode
+import ColorUi.Internal.Channel as Channel exposing (Channel(..), Color)
+import ColorUi.Internal.Gradient as Gradient
+import List
+import Maybe exposing (Maybe(..))
+import String
+
+
+-- TYPES
+
+
+{-| Opaque component state. Store in your model. -}
+type State
+    = State StateRecord
+
+
+type alias StateRecord =
+    { channelValue : Float
+    , isDragging : Bool
+    , dragStartClientX : Float
+    , dragStartValue : Float
+    }
+
+
+{-| Internal messages for the color slider. Delegate to `update`.
+`StartDrag` carries the initial clientX so the subscription can
+compute relative movement deltas instead of using raw pixel
+coordinates as channel values. -}
+type Msg
+    = StartDrag Float
+    | StopDrag
+    | UpdateValue Float
+    | KeyIncrement
+    | KeyDecrement
+    | KeyMin
+    | KeyMax
+
+
+{-| Meaningful events communicated to the parent when the channel
+value changes. -}
+type OutMsg
+    = ValueChanged Float
+
+
+{-| Component configuration. `trackWidth` is the pixel width of the
+slider track element and is used to convert mouse movement deltas
+into channel value changes during drag. It should match the actual
+rendered width of the track (default renderers use 200). -}
+type alias Config =
+    { id : String
+    , channel : Channel
+    , color : Color
+    , disabled : Bool
+    , trackWidth : Float
+    }
+
+
+{-| Rendering configuration. The parent provides functions that produce
+the actual HTML, receiving ARIA attributes to spread onto elements. -}
+type alias ViewConfig msg =
+    { toMsg : Msg -> msg
+    , renderTrack :
+        { gradient : String }
+        -> List (Html.Attribute msg)
+        -> Html.Html msg
+    , renderThumb :
+        { value : Float, percent : Float }
+        -> List (Html.Attribute msg)
+        -> Html.Html msg
+    }
+
+
+-- INIT
+
+
+{-| Initialize slider state for the given channel value. -}
+init : { channelValue : Float } -> State
+init cfg =
+    State
+        { channelValue = cfg.channelValue
+        , isDragging = False
+        , dragStartClientX = 0.0
+        , dragStartValue = 0.0
+        }
+
+
+-- UPDATE
+
+
+{-| Step size for keyboard increment/decrement. Uses 1/100th of the
+channel range for fine control, or 1 degree for Hue. -}
+stepSize : Channel -> Float
+stepSize channel =
+    let
+        range = Channel.channelRange channel
+    in
+    (range.max - range.min) / 100.0
+
+
+{-| Process an internal message. Returns updated state and an optional
+OutMsg when the value changes. Values are clamped to the channel range. -}
+update : Config -> Msg -> State -> ( State, Maybe OutMsg )
+update config msg (State state) =
+    case msg of
+        StartDrag clientX ->
+            ( State
+                { state
+                    | isDragging = True
+                    , dragStartClientX = clientX
+                    , dragStartValue = state.channelValue
+                }
+            , Nothing
+            )
+
+        StopDrag ->
+            ( State { state | isDragging = False }, Nothing )
+
+        UpdateValue rawVal ->
+            let
+                clamped = Channel.clampChannel config.channel rawVal
+            in
+            ( State { state | channelValue = clamped }
+            , Just (ValueChanged clamped)
+            )
+
+        KeyIncrement ->
+            let
+                newVal = Channel.clampChannel config.channel (state.channelValue + stepSize config.channel)
+            in
+            ( State { state | channelValue = newVal }
+            , Just (ValueChanged newVal)
+            )
+
+        KeyDecrement ->
+            let
+                newVal = Channel.clampChannel config.channel (state.channelValue - stepSize config.channel)
+            in
+            ( State { state | channelValue = newVal }
+            , Just (ValueChanged newVal)
+            )
+
+        KeyMin ->
+            let
+                range = Channel.channelRange config.channel
+            in
+            ( State { state | channelValue = range.min }
+            , Just (ValueChanged range.min)
+            )
+
+        KeyMax ->
+            let
+                range = Channel.channelRange config.channel
+            in
+            ( State { state | channelValue = range.max }
+            , Just (ValueChanged range.max)
+            )
+
+
+-- SUBSCRIPTIONS
+
+
+{-| When the slider is being dragged, subscribe to mouse move and
+mouse up events for smooth drag tracking. The move handler computes
+a value delta from the drag start position, converting pixel
+displacement into channel-range units using the configured track
+width. -}
+subscriptions : Config -> State -> Sub Msg
+subscriptions config (State state) =
+    if state.isDragging then
+        let
+            range = Channel.channelRange config.channel
+            rangeSpan = range.max - range.min
+        in
+        Sub.batch
+            [ Browser.Events.onMouseUp (Decode.succeed StopDrag)
+            , Browser.Events.onMouseMove
+                (Decode.field "clientX" Decode.float
+                    |> Decode.map (\clientX ->
+                        let
+                            delta = clientX - state.dragStartClientX
+                            valueDelta = delta / config.trackWidth * rangeSpan
+                        in
+                        UpdateValue (state.dragStartValue + valueDelta)
+                    )
+                )
+            ]
+    else
+        Sub.none
+
+
+-- QUERIES
+
+
+{-| Get the current channel value. -}
+channelValue : State -> Float
+channelValue (State state) =
+    state.channelValue
+
+
+{-| Whether the slider is currently being dragged. -}
+isDragging : State -> Bool
+isDragging (State state) =
+    state.isDragging
+
+
+-- VIEW
+
+
+{-| Render the color slider with correct ARIA attributes and gradient
+background. -}
+view : Config -> ViewConfig msg -> State -> Html.Html msg
+view config viewCfg (State state) =
+    let
+        range = Channel.channelRange config.channel
+        rangeSpan = range.max - range.min
+
+        percent =
+            if rangeSpan == 0.0 then
+                0.0
+            else
+                (state.channelValue - range.min) / rangeSpan * 100.0
+
+        gradient = Gradient.channelGradient config.channel config.color
+
+        trackAttrs =
+            [ Attr.id config.id
+            , Attr.style "position" "relative"
+            , Events.on "mousedown"
+                (Decode.field "clientX" Decode.float
+                    |> Decode.map (\clientX -> viewCfg.toMsg (StartDrag clientX))
+                )
+            ]
+
+        thumbAttrs =
+            [ Attr.attribute "role" "slider"
+            , Attr.id (config.id ++ "-thumb")
+            , Attr.attribute "aria-valuemin" (String.fromFloat range.min)
+            , Attr.attribute "aria-valuemax" (String.fromFloat range.max)
+            , Attr.attribute "aria-valuenow" (String.fromFloat state.channelValue)
+            , Attr.attribute "aria-label" (Channel.channelLabel config.channel)
+            , Attr.attribute "aria-disabled" (boolStr config.disabled)
+            , Attr.tabindex 0
+            , sliderKeyDown viewCfg
+            , Attr.style "position" "absolute"
+            , Attr.style "left" (String.fromFloat percent ++ "%")
+            ]
+    in
+    Html.div []
+        [ viewCfg.renderTrack { gradient = gradient } trackAttrs
+        , viewCfg.renderThumb { value = state.channelValue, percent = percent } thumbAttrs
+        ]
+
+
+sliderKeyDown : ViewConfig msg -> Html.Attribute msg
+sliderKeyDown viewCfg =
+    Events.preventDefaultOn "keydown"
+        (Decode.field "keyCode" Decode.int
+            |> Decode.andThen (matchSliderKey viewCfg.toMsg)
+        )
+
+
+matchSliderKey : (Msg -> msg) -> Int -> Decode.Decoder ( msg, Bool )
+matchSliderKey toMsg keyCode =
+    let
+        bindings =
+            [ ( 39, KeyIncrement )
+            , ( 38, KeyIncrement )
+            , ( 37, KeyDecrement )
+            , ( 40, KeyDecrement )
+            , ( 36, KeyMin )
+            , ( 35, KeyMax )
+            ]
+    in
+    matchKeyBinding toMsg bindings keyCode
+
+
+matchKeyBinding : (Msg -> msg) -> List ( Int, Msg ) -> Int -> Decode.Decoder ( msg, Bool )
+matchKeyBinding toMsg bindings keyCode =
+    case bindings of
+        [] ->
+            Decode.fail "No matching key"
+
+        ( code, msg ) :: rest ->
+            if code == keyCode then
+                Decode.succeed ( toMsg msg, True )
+            else
+                matchKeyBinding toMsg rest keyCode
+
+
+boolStr : Bool -> String
+boolStr val =
+    if val then "true" else "false"
+
+
+-- BUILDER API
+
+
+{-| Opaque attribute for configuring the simple color slider builder. -}
+type SimpleAttribute msg
+    = SimpleAttribute (SliderBuilder msg -> SliderBuilder msg)
+
+
+{-| Builder record holding all configuration for `simple`. -}
+type alias SliderBuilder msg =
+    { id : String
+    , channel : Channel
+    , color : Color
+    , disabled : Bool
+    , toMsg : Maybe (Msg -> msg)
+    , renderTrack : Maybe ({ gradient : String } -> List (Html.Attribute msg) -> Html.Html msg)
+    , renderThumb : Maybe ({ value : Float, percent : Float } -> List (Html.Attribute msg) -> Html.Html msg)
+    , htmlAttributes : List (Html.Attribute msg)
+    }
+
+
+{-| Render a color slider with sensible defaults. Positional arguments
+are the component `id` and the `channel` to control. -}
+simple : String -> Channel -> List (SimpleAttribute msg) -> State -> Html.Html msg
+simple id channel attrs state =
+    let
+        defaultBuilder =
+            { id = id
+            , channel = channel
+            , color = Channel.defaultColor
+            , disabled = False
+            , toMsg = Nothing
+            , renderTrack = Nothing
+            , renderThumb = Nothing
+            , htmlAttributes = []
+            }
+
+        builder =
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+
+        trackRenderer =
+            Maybe.withDefault defaultRenderTrack builder.renderTrack
+
+        thumbRenderer =
+            Maybe.withDefault defaultRenderThumb builder.renderThumb
+    in
+    case builder.toMsg of
+        Just wrap ->
+            let
+                config =
+                    { id = builder.id
+                    , channel = builder.channel
+                    , color = builder.color
+                    , disabled = builder.disabled
+                    , trackWidth = 200.0
+                    }
+
+                viewCfg =
+                    { toMsg = wrap
+                    , renderTrack = trackRenderer
+                    , renderThumb = thumbRenderer
+                    }
+            in
+            view config viewCfg state
+
+        Nothing ->
+            let
+                range = Channel.channelRange builder.channel
+                (State stateRec) = state
+                rangeSpan = range.max - range.min
+                percent =
+                    if rangeSpan == 0.0 then
+                        0.0
+                    else
+                        (stateRec.channelValue - range.min) / rangeSpan * 100.0
+                gradient = Gradient.channelGradient builder.channel builder.color
+            in
+            Html.div builder.htmlAttributes
+                [ trackRenderer { gradient = gradient }
+                    [ Attr.id builder.id
+                    , Attr.style "position" "relative"
+                    ]
+                , thumbRenderer { value = stateRec.channelValue, percent = percent }
+                    [ Attr.attribute "role" "slider"
+                    , Attr.id (builder.id ++ "-thumb")
+                    , Attr.attribute "aria-valuemin" (String.fromFloat range.min)
+                    , Attr.attribute "aria-valuemax" (String.fromFloat range.max)
+                    , Attr.attribute "aria-valuenow" (String.fromFloat stateRec.channelValue)
+                    , Attr.attribute "aria-label" (Channel.channelLabel builder.channel)
+                    , Attr.attribute "aria-disabled" (boolStr builder.disabled)
+                    , Attr.tabindex 0
+                    , Attr.style "position" "absolute"
+                    , Attr.style "left" (String.fromFloat percent ++ "%")
+                    ]
+                ]
+
+
+{-| Default track renderer: a div with the gradient background. -}
+defaultRenderTrack : { gradient : String } -> List (Html.Attribute msg) -> Html.Html msg
+defaultRenderTrack info attrs =
+    Html.div
+        (attrs
+            ++ [ Attr.style "background" info.gradient
+               , Attr.style "height" "12px"
+               , Attr.style "border-radius" "6px"
+               ]
+        )
+        []
+
+
+{-| Default thumb renderer: a small circle indicator. -}
+defaultRenderThumb : { value : Float, percent : Float } -> List (Html.Attribute msg) -> Html.Html msg
+defaultRenderThumb _ attrs =
+    Html.div
+        (attrs
+            ++ [ Attr.style "width" "16px"
+               , Attr.style "height" "16px"
+               , Attr.style "border-radius" "50%"
+               , Attr.style "background" "white"
+               , Attr.style "border" "2px solid rgba(0,0,0,0.3)"
+               , Attr.style "transform" "translate(-50%, -50%)"
+               , Attr.style "top" "50%"
+               , Attr.style "cursor" "pointer"
+               ]
+        )
+        []
+
+
+{-| Set the color context for the slider gradient. -}
+simpleColor : Color -> SimpleAttribute msg
+simpleColor c =
+    SimpleAttribute (\b -> { b | color = c })
+
+
+{-| Provide a message wrapper to enable interactive behaviour. -}
+simpleOnMsg : (Msg -> msg) -> SimpleAttribute msg
+simpleOnMsg wrap =
+    SimpleAttribute (\b -> { b | toMsg = Just wrap })
+
+
+{-| Disable the slider. -}
+simpleDisabled : SimpleAttribute msg
+simpleDisabled =
+    SimpleAttribute (\b -> { b | disabled = True })
+
+
+{-| Override the track renderer. -}
+simpleRenderTrack : ({ gradient : String } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderTrack fn =
+    SimpleAttribute (\b -> { b | renderTrack = Just fn })
+
+
+{-| Override the thumb renderer. -}
+simpleRenderThumb : ({ value : Float, percent : Float } -> List (Html.Attribute msg) -> Html.Html msg) -> SimpleAttribute msg
+simpleRenderThumb fn =
+    SimpleAttribute (\b -> { b | renderThumb = Just fn })
+
+
+{-| Add extra HTML attributes to the root element. -}
+simpleHtmlAttributes : List (Html.Attribute msg) -> SimpleAttribute msg
+simpleHtmlAttributes a =
+    SimpleAttribute (\b -> { b | htmlAttributes = b.htmlAttributes ++ a })

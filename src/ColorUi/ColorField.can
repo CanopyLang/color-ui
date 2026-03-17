@@ -365,12 +365,6 @@ type SimpleAttribute msg
     = SimpleAttribute (FieldBuilder msg -> FieldBuilder msg)
 
 
-applySimpleAttr : SimpleAttribute msg -> FieldBuilder msg -> FieldBuilder msg
-applySimpleAttr attr b =
-    case attr of
-        SimpleAttribute fn ->
-            fn b
-
 
 {-| Builder record holding all configuration for `simple`. -}
 type alias FieldBuilder msg =
@@ -402,7 +396,7 @@ simple id label attrs state =
             }
 
         builder =
-            List.foldl applySimpleAttr defaultBuilder attrs
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
 
         inputRenderer =
             Maybe.withDefault defaultRenderInput builder.renderInput
@@ -431,17 +425,18 @@ simple id label attrs state =
 
 renderStaticField : FieldBuilder msg -> (List (Html.Attribute msg) -> Html.Html msg) -> State -> Html.Html msg
 renderStaticField builder inputRenderer state =
-    case state of
-        State stateRec ->
-            Html.div builder.htmlAttributes
-                [ Html.label [ Attr.for builder.id ] [ Html.text builder.label ]
-                , inputRenderer
-                    [ Attr.id builder.id
-                    , Attr.type_ "text"
-                    , Attr.value stateRec.inputValue
-                    , Attr.attribute "aria-label" builder.label
-                    ]
-                ]
+    let
+        (State stateRec) = state
+    in
+    Html.div builder.htmlAttributes
+        [ Html.label [ Attr.for builder.id ] [ Html.text builder.label ]
+        , inputRenderer
+            [ Attr.id builder.id
+            , Attr.type_ "text"
+            , Attr.value stateRec.inputValue
+            , Attr.attribute "aria-label" builder.label
+            ]
+        ]
 
 
 {-| Default input renderer: a standard text input. -}

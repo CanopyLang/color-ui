@@ -377,12 +377,6 @@ type SimpleAttribute msg
     = SimpleAttribute (AreaBuilder msg -> AreaBuilder msg)
 
 
-applySimpleAttr : SimpleAttribute msg -> AreaBuilder msg -> AreaBuilder msg
-applySimpleAttr attr b =
-    case attr of
-        SimpleAttribute fn ->
-            fn b
-
 
 {-| Builder record holding all configuration for `simple`. -}
 type alias AreaBuilder msg =
@@ -416,7 +410,7 @@ simple id xChan yChan attrs state =
             }
 
         builder =
-            List.foldl applySimpleAttr defaultBuilder attrs
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
 
         areaRenderer =
             Maybe.withDefault defaultRenderArea builder.renderArea
@@ -451,55 +445,55 @@ simple id xChan yChan attrs state =
 
 renderStaticArea : AreaBuilder msg -> (List (Html.Attribute msg) -> Html.Html msg -> Html.Html msg) -> (List (Html.Attribute msg) -> Html.Html msg) -> State -> Html.Html msg
 renderStaticArea builder areaRenderer thumbRenderer state =
-    case state of
-        State stateRec ->
-            let
-                xRange = Channel.channelRange builder.xChannel
-                yRange = Channel.channelRange builder.yChannel
-                xSpan = xRange.max - xRange.min
-                ySpan = yRange.max - yRange.min
+    let
+        (State stateRec) = state
 
-                xPercent =
-                    if xSpan == 0.0 then
-                        0.0
-                    else
-                        (stateRec.xValue - xRange.min) / xSpan * 100.0
+        xRange = Channel.channelRange builder.xChannel
+        yRange = Channel.channelRange builder.yChannel
+        xSpan = xRange.max - xRange.min
+        ySpan = yRange.max - yRange.min
 
-                yPercent =
-                    if ySpan == 0.0 then
-                        0.0
-                    else
-                        (stateRec.yValue - yRange.min) / ySpan * 100.0
+        xPercent =
+            if xSpan == 0.0 then
+                0.0
+            else
+                (stateRec.xValue - xRange.min) / xSpan * 100.0
 
-                gradients = Gradient.areaGradient { xChannel = builder.xChannel, yChannel = builder.yChannel } builder.color
-            in
-            Html.div builder.htmlAttributes
-                [ areaRenderer
-                    [ Attr.id builder.id
-                    , Attr.style "position" "relative"
-                    , Attr.style "background" gradients.background
-                    ]
-                    (Html.div
-                        [ Attr.style "position" "absolute"
-                        , Attr.style "inset" "0"
-                        , Attr.style "background" gradients.overlay
-                        ]
-                        []
-                    )
-                , thumbRenderer
-                    [ Attr.attribute "role" "slider"
-                    , Attr.id (builder.id ++ "-thumb")
-                    , Attr.attribute "aria-valuemin" (String.fromFloat xRange.min)
-                    , Attr.attribute "aria-valuemax" (String.fromFloat xRange.max)
-                    , Attr.attribute "aria-valuenow" (String.fromFloat stateRec.xValue)
-                    , Attr.attribute "aria-label" (Channel.channelLabel builder.xChannel ++ " and " ++ Channel.channelLabel builder.yChannel)
-                    , Attr.attribute "aria-disabled" (boolStr builder.disabled)
-                    , Attr.tabindex 0
-                    , Attr.style "position" "absolute"
-                    , Attr.style "left" (String.fromFloat xPercent ++ "%")
-                    , Attr.style "bottom" (String.fromFloat yPercent ++ "%")
-                    ]
+        yPercent =
+            if ySpan == 0.0 then
+                0.0
+            else
+                (stateRec.yValue - yRange.min) / ySpan * 100.0
+
+        gradients = Gradient.areaGradient { xChannel = builder.xChannel, yChannel = builder.yChannel } builder.color
+    in
+    Html.div builder.htmlAttributes
+        [ areaRenderer
+            [ Attr.id builder.id
+            , Attr.style "position" "relative"
+            , Attr.style "background" gradients.background
+            ]
+            (Html.div
+                [ Attr.style "position" "absolute"
+                , Attr.style "inset" "0"
+                , Attr.style "background" gradients.overlay
                 ]
+                []
+            )
+        , thumbRenderer
+            [ Attr.attribute "role" "slider"
+            , Attr.id (builder.id ++ "-thumb")
+            , Attr.attribute "aria-valuemin" (String.fromFloat xRange.min)
+            , Attr.attribute "aria-valuemax" (String.fromFloat xRange.max)
+            , Attr.attribute "aria-valuenow" (String.fromFloat stateRec.xValue)
+            , Attr.attribute "aria-label" (Channel.channelLabel builder.xChannel ++ " and " ++ Channel.channelLabel builder.yChannel)
+            , Attr.attribute "aria-disabled" (boolStr builder.disabled)
+            , Attr.tabindex 0
+            , Attr.style "position" "absolute"
+            , Attr.style "left" (String.fromFloat xPercent ++ "%")
+            , Attr.style "bottom" (String.fromFloat yPercent ++ "%")
+            ]
+        ]
 
 
 {-| Default area renderer: a div with the gradient background and overlay child. -}

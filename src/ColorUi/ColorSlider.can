@@ -341,12 +341,6 @@ type SimpleAttribute msg
     = SimpleAttribute (SliderBuilder msg -> SliderBuilder msg)
 
 
-applySimpleAttr : SimpleAttribute msg -> SliderBuilder msg -> SliderBuilder msg
-applySimpleAttr attr b =
-    case attr of
-        SimpleAttribute fn ->
-            fn b
-
 
 {-| Builder record holding all configuration for `simple`. -}
 type alias SliderBuilder msg =
@@ -378,7 +372,7 @@ simple id channel attrs state =
             }
 
         builder =
-            List.foldl applySimpleAttr defaultBuilder attrs
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
 
         trackRenderer =
             Maybe.withDefault defaultRenderTrack builder.renderTrack
@@ -411,36 +405,36 @@ simple id channel attrs state =
 
 renderStaticSlider : SliderBuilder msg -> ({ gradient : String } -> List (Html.Attribute msg) -> Html.Html msg) -> ({ value : Float, percent : Float } -> List (Html.Attribute msg) -> Html.Html msg) -> State -> Html.Html msg
 renderStaticSlider builder trackRenderer thumbRenderer state =
-    case state of
-        State stateRec ->
-            let
-                range = Channel.channelRange builder.channel
-                rangeSpan = range.max - range.min
-                percent =
-                    if rangeSpan == 0.0 then
-                        0.0
-                    else
-                        (stateRec.channelValue - range.min) / rangeSpan * 100.0
-                gradient = Gradient.channelGradient builder.channel builder.color
-            in
-            Html.div builder.htmlAttributes
-                [ trackRenderer { gradient = gradient }
-                    [ Attr.id builder.id
-                    , Attr.style "position" "relative"
-                    ]
-                , thumbRenderer { value = stateRec.channelValue, percent = percent }
-                    [ Attr.attribute "role" "slider"
-                    , Attr.id (builder.id ++ "-thumb")
-                    , Attr.attribute "aria-valuemin" (String.fromFloat range.min)
-                    , Attr.attribute "aria-valuemax" (String.fromFloat range.max)
-                    , Attr.attribute "aria-valuenow" (String.fromFloat stateRec.channelValue)
-                    , Attr.attribute "aria-label" (Channel.channelLabel builder.channel)
-                    , Attr.attribute "aria-disabled" (boolStr builder.disabled)
-                    , Attr.tabindex 0
-                    , Attr.style "position" "absolute"
-                    , Attr.style "left" (String.fromFloat percent ++ "%")
-                    ]
-                ]
+    let
+        (State stateRec) = state
+
+        range = Channel.channelRange builder.channel
+        rangeSpan = range.max - range.min
+        percent =
+            if rangeSpan == 0.0 then
+                0.0
+            else
+                (stateRec.channelValue - range.min) / rangeSpan * 100.0
+        gradient = Gradient.channelGradient builder.channel builder.color
+    in
+    Html.div builder.htmlAttributes
+        [ trackRenderer { gradient = gradient }
+            [ Attr.id builder.id
+            , Attr.style "position" "relative"
+            ]
+        , thumbRenderer { value = stateRec.channelValue, percent = percent }
+            [ Attr.attribute "role" "slider"
+            , Attr.id (builder.id ++ "-thumb")
+            , Attr.attribute "aria-valuemin" (String.fromFloat range.min)
+            , Attr.attribute "aria-valuemax" (String.fromFloat range.max)
+            , Attr.attribute "aria-valuenow" (String.fromFloat stateRec.channelValue)
+            , Attr.attribute "aria-label" (Channel.channelLabel builder.channel)
+            , Attr.attribute "aria-disabled" (boolStr builder.disabled)
+            , Attr.tabindex 0
+            , Attr.style "position" "absolute"
+            , Attr.style "left" (String.fromFloat percent ++ "%")
+            ]
+        ]
 
 
 {-| Default track renderer: a div with the gradient background. -}

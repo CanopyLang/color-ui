@@ -491,12 +491,6 @@ type SimpleAttribute msg
     = SimpleAttribute (PickerBuilder msg -> PickerBuilder msg)
 
 
-applySimpleAttr : SimpleAttribute msg -> PickerBuilder msg -> PickerBuilder msg
-applySimpleAttr attr b =
-    case attr of
-        SimpleAttribute fn ->
-            fn b
-
 
 {-| Builder record holding all configuration for `simple`. -}
 type alias PickerBuilder msg =
@@ -524,7 +518,7 @@ simple id attrs state =
             }
 
         builder =
-            List.foldl applySimpleAttr defaultBuilder attrs
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
     in
     case builder.toMsg of
         Just wrap ->
@@ -553,19 +547,20 @@ simple id attrs state =
 
 renderStaticPicker : PickerBuilder msg -> State -> Html.Html msg
 renderStaticPicker builder state =
-    case state of
-        State stateRec ->
-            Html.div
-                ([ Attr.id builder.id
-                 , Attr.attribute "role" "group"
-                 , Attr.attribute "aria-label" "Color picker"
-                 ]
-                    ++ builder.htmlAttributes
-                )
-                [ ColorSwatch.view
-                    { color = stateRec.color, label = "Selected color" }
-                    []
-                ]
+    let
+        (State stateRec) = state
+    in
+    Html.div
+        ([ Attr.id builder.id
+         , Attr.attribute "role" "group"
+         , Attr.attribute "aria-label" "Color picker"
+         ]
+            ++ builder.htmlAttributes
+        )
+        [ ColorSwatch.view
+            { color = stateRec.color, label = "Selected color" }
+            []
+        ]
 
 
 {-| Default container renderer. -}

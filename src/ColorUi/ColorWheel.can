@@ -300,13 +300,6 @@ type SimpleAttribute msg
     = SimpleAttribute (WheelBuilder msg -> WheelBuilder msg)
 
 
-{-| Apply a SimpleAttribute to a WheelBuilder. -}
-applySimpleAttr : SimpleAttribute msg -> WheelBuilder msg -> WheelBuilder msg
-applySimpleAttr attr b =
-    case attr of
-        SimpleAttribute fn ->
-            fn b
-
 
 {-| Builder record holding all configuration for `simple`. -}
 type alias WheelBuilder msg =
@@ -336,7 +329,7 @@ simple id attrs state =
             }
 
         builder =
-            List.foldl applySimpleAttr defaultBuilder attrs
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
 
         wheelRenderer =
             Maybe.withDefault defaultRenderWheel builder.renderWheel
@@ -369,34 +362,34 @@ simple id attrs state =
 {-| Render a static (non-interactive) wheel when no message wrapper is provided. -}
 renderStaticWheel : WheelBuilder msg -> (List (Html.Attribute msg) -> Html.Html msg -> Html.Html msg) -> (List (Html.Attribute msg) -> Html.Html msg) -> State -> Html.Html msg
 renderStaticWheel builder wheelRenderer thumbRenderer state =
-    case state of
-        State stateRec ->
-            let
-                hueDegrees = stateRec.hue
-                angleRad = hueDegrees * pi / 180.0
-            in
-            Html.div builder.htmlAttributes
-                [ wheelRenderer
-                    [ Attr.id builder.id
-                    , Attr.style "position" "relative"
-                    , Attr.style "background" Gradient.conicHueGradient
-                    , Attr.style "border-radius" "50%"
-                    ]
-                    (thumbRenderer
-                        [ Attr.attribute "role" "slider"
-                        , Attr.id (builder.id ++ "-thumb")
-                        , Attr.attribute "aria-valuemin" "0"
-                        , Attr.attribute "aria-valuemax" "360"
-                        , Attr.attribute "aria-valuenow" (String.fromFloat stateRec.hue)
-                        , Attr.attribute "aria-label" "Hue"
-                        , Attr.attribute "aria-disabled" (boolStr builder.disabled)
-                        , Attr.tabindex 0
-                        , Attr.style "position" "absolute"
-                        , Attr.style "top" (String.fromFloat (50.0 - 45.0 * cos angleRad) ++ "%")
-                        , Attr.style "left" (String.fromFloat (50.0 + 45.0 * sin angleRad) ++ "%")
-                        ]
-                    )
+    let
+        (State stateRec) = state
+
+        hueDegrees = stateRec.hue
+        angleRad = hueDegrees * pi / 180.0
+    in
+    Html.div builder.htmlAttributes
+        [ wheelRenderer
+            [ Attr.id builder.id
+            , Attr.style "position" "relative"
+            , Attr.style "background" Gradient.conicHueGradient
+            , Attr.style "border-radius" "50%"
+            ]
+            (thumbRenderer
+                [ Attr.attribute "role" "slider"
+                , Attr.id (builder.id ++ "-thumb")
+                , Attr.attribute "aria-valuemin" "0"
+                , Attr.attribute "aria-valuemax" "360"
+                , Attr.attribute "aria-valuenow" (String.fromFloat stateRec.hue)
+                , Attr.attribute "aria-label" "Hue"
+                , Attr.attribute "aria-disabled" (boolStr builder.disabled)
+                , Attr.tabindex 0
+                , Attr.style "position" "absolute"
+                , Attr.style "top" (String.fromFloat (50.0 - 45.0 * cos angleRad) ++ "%")
+                , Attr.style "left" (String.fromFloat (50.0 + 45.0 * sin angleRad) ++ "%")
                 ]
+            )
+        ]
 
 
 {-| Default wheel renderer: a circular div with the conic hue gradient. -}

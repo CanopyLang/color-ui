@@ -57,13 +57,6 @@ type SimpleAttribute msg
     = SimpleAttribute (SwatchBuilder msg -> SwatchBuilder msg)
 
 
-applySimpleAttr : SimpleAttribute msg -> SwatchBuilder msg -> SwatchBuilder msg
-applySimpleAttr attr b =
-    case attr of
-        SimpleAttribute fn ->
-            fn b
-
-
 {-| Builder record holding all configuration for `simple`. -}
 type alias SwatchBuilder msg =
     { label : String
@@ -85,7 +78,7 @@ simple label attrs =
             }
 
         builder =
-            List.foldl applySimpleAttr defaultBuilder attrs
+            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
     in
     view { color = builder.color, label = builder.label } builder.htmlAttributes
 

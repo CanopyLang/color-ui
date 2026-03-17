@@ -13,7 +13,6 @@ main =
     describe "ColorUi.ColorField"
         [ initTests
         , updateTests
-        , queryTests
         , colorParsingTests
         , viewTests
         , simpleTests

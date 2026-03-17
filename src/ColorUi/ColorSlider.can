@@ -341,6 +341,13 @@ type SimpleAttribute msg
     = SimpleAttribute (SliderBuilder msg -> SliderBuilder msg)
 
 
+applySimpleAttr : SimpleAttribute msg -> SliderBuilder msg -> SliderBuilder msg
+applySimpleAttr attr b =
+    case attr of
+        SimpleAttribute fn ->
+            fn b
+
+
 {-| Builder record holding all configuration for `simple`. -}
 type alias SliderBuilder msg =
     { id : String
@@ -371,7 +378,7 @@ simple id channel attrs state =
             }
 
         builder =
-            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+            List.foldl applySimpleAttr defaultBuilder attrs
 
         trackRenderer =
             Maybe.withDefault defaultRenderTrack builder.renderTrack
@@ -399,9 +406,15 @@ simple id channel attrs state =
             view config viewCfg state
 
         Nothing ->
+            renderStaticSlider builder trackRenderer thumbRenderer state
+
+
+renderStaticSlider : SliderBuilder msg -> ({ gradient : String } -> List (Html.Attribute msg) -> Html.Html msg) -> ({ value : Float, percent : Float } -> List (Html.Attribute msg) -> Html.Html msg) -> State -> Html.Html msg
+renderStaticSlider builder trackRenderer thumbRenderer state =
+    case state of
+        State stateRec ->
             let
                 range = Channel.channelRange builder.channel
-                (State stateRec) = state
                 rangeSpan = range.max - range.min
                 percent =
                     if rangeSpan == 0.0 then

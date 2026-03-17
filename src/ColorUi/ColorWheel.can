@@ -300,6 +300,14 @@ type SimpleAttribute msg
     = SimpleAttribute (WheelBuilder msg -> WheelBuilder msg)
 
 
+{-| Apply a SimpleAttribute to a WheelBuilder. -}
+applySimpleAttr : SimpleAttribute msg -> WheelBuilder msg -> WheelBuilder msg
+applySimpleAttr attr b =
+    case attr of
+        SimpleAttribute fn ->
+            fn b
+
+
 {-| Builder record holding all configuration for `simple`. -}
 type alias WheelBuilder msg =
     { id : String
@@ -328,7 +336,7 @@ simple id attrs state =
             }
 
         builder =
-            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+            List.foldl applySimpleAttr defaultBuilder attrs
 
         wheelRenderer =
             Maybe.withDefault defaultRenderWheel builder.renderWheel
@@ -355,8 +363,15 @@ simple id attrs state =
             view config viewCfg state
 
         Nothing ->
+            renderStaticWheel builder wheelRenderer thumbRenderer state
+
+
+{-| Render a static (non-interactive) wheel when no message wrapper is provided. -}
+renderStaticWheel : WheelBuilder msg -> (List (Html.Attribute msg) -> Html.Html msg -> Html.Html msg) -> (List (Html.Attribute msg) -> Html.Html msg) -> State -> Html.Html msg
+renderStaticWheel builder wheelRenderer thumbRenderer state =
+    case state of
+        State stateRec ->
             let
-                (State stateRec) = state
                 hueDegrees = stateRec.hue
                 angleRad = hueDegrees * pi / 180.0
             in

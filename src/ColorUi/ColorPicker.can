@@ -491,6 +491,13 @@ type SimpleAttribute msg
     = SimpleAttribute (PickerBuilder msg -> PickerBuilder msg)
 
 
+applySimpleAttr : SimpleAttribute msg -> PickerBuilder msg -> PickerBuilder msg
+applySimpleAttr attr b =
+    case attr of
+        SimpleAttribute fn ->
+            fn b
+
+
 {-| Builder record holding all configuration for `simple`. -}
 type alias PickerBuilder msg =
     { id : String
@@ -517,7 +524,7 @@ simple id attrs state =
             }
 
         builder =
-            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+            List.foldl applySimpleAttr defaultBuilder attrs
     in
     case builder.toMsg of
         Just wrap ->
@@ -541,9 +548,13 @@ simple id attrs state =
             view config viewCfg state
 
         Nothing ->
-            let
-                (State stateRec) = state
-            in
+            renderStaticPicker builder state
+
+
+renderStaticPicker : PickerBuilder msg -> State -> Html.Html msg
+renderStaticPicker builder state =
+    case state of
+        State stateRec ->
             Html.div
                 ([ Attr.id builder.id
                  , Attr.attribute "role" "group"

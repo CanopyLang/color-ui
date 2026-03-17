@@ -377,6 +377,13 @@ type SimpleAttribute msg
     = SimpleAttribute (AreaBuilder msg -> AreaBuilder msg)
 
 
+applySimpleAttr : SimpleAttribute msg -> AreaBuilder msg -> AreaBuilder msg
+applySimpleAttr attr b =
+    case attr of
+        SimpleAttribute fn ->
+            fn b
+
+
 {-| Builder record holding all configuration for `simple`. -}
 type alias AreaBuilder msg =
     { id : String
@@ -409,7 +416,7 @@ simple id xChan yChan attrs state =
             }
 
         builder =
-            List.foldl (\(SimpleAttribute fn) b -> fn b) defaultBuilder attrs
+            List.foldl applySimpleAttr defaultBuilder attrs
 
         areaRenderer =
             Maybe.withDefault defaultRenderArea builder.renderArea
@@ -439,8 +446,14 @@ simple id xChan yChan attrs state =
             view config viewCfg state
 
         Nothing ->
+            renderStaticArea builder areaRenderer thumbRenderer state
+
+
+renderStaticArea : AreaBuilder msg -> (List (Html.Attribute msg) -> Html.Html msg -> Html.Html msg) -> (List (Html.Attribute msg) -> Html.Html msg) -> State -> Html.Html msg
+renderStaticArea builder areaRenderer thumbRenderer state =
+    case state of
+        State stateRec ->
             let
-                (State stateRec) = state
                 xRange = Channel.channelRange builder.xChannel
                 yRange = Channel.channelRange builder.yChannel
                 xSpan = xRange.max - xRange.min

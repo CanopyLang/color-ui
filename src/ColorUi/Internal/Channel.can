@@ -227,9 +227,9 @@ computeHsl r g b maxC delta l a =
     let
         s =
             if l < 0.5 then
-                delta / (2.0 * l)
+                min 1.0 (delta / (2.0 * l))
             else
-                delta / (2.0 - 2.0 * l)
+                min 1.0 (delta / (2.0 - 2.0 * l))
 
         rawH =
             if r == maxC then

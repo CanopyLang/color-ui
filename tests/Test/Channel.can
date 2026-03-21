@@ -351,4 +351,19 @@ edgeCaseTests =
                 result = Channel.setChannel Channel.Hue 120.0 black
             in
             Expect.within (Expect.Absolute 0.001) result.red 0.0
+        , test "near-black color saturation is clamped to at most 1.0" <| \_ ->
+            -- A very dark chromatic color: r=1/255, g=0, b=0. Floating point
+            -- arithmetic on the delta/(2*l) formula could yield s slightly > 1.0
+            -- without an explicit clamp. Verify the clamp holds.
+            let
+                nearBlack = { red = 1.0 / 255.0, green = 0.0, blue = 0.0, alpha = 1.0 }
+                hslC = Channel.rgbToHsl nearBlack
+            in
+            Expect.equal (hslC.saturation <= 1.0) True
+        , test "near-black color saturation is non-negative" <| \_ ->
+            let
+                nearBlack = { red = 0.0, green = 1.0 / 255.0, blue = 0.0, alpha = 1.0 }
+                hslC = Channel.rgbToHsl nearBlack
+            in
+            Expect.equal (hslC.saturation >= 0.0) True
         ]

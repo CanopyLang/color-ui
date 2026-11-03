@@ -366,4 +366,35 @@ edgeCaseTests =
                 hslC = Channel.rgbToHsl nearBlack
             in
             Expect.equal (hslC.saturation >= 0.0) True
+        , test "near-white color saturation is at most 1.0" <| \_ ->
+            let
+                nearWhite = { red = 1.0, green = 1.0, blue = 254.0 / 255.0, alpha = 1.0 }
+                hslC = Channel.rgbToHsl nearWhite
+            in
+            Expect.equal (hslC.saturation <= 1.0) True
+        , test "rgbToHsl wraps negative raw hue into degrees (magenta is 300)" <| \_ ->
+            let
+                magenta = { red = 1.0, green = 0.0, blue = 1.0, alpha = 1.0 }
+            in
+            Expect.within (Expect.Absolute 0.001) (Channel.rgbToHsl magenta).hue 300.0
+        , test "rgbToHsl preserves alpha" <| \_ ->
+            Expect.equal (Channel.rgbToHsl { red = 0.2, green = 0.4, blue = 0.6, alpha = 0.25 }).alpha 0.25
+        , test "hslToRgb treats hue 360 as red" <| \_ ->
+            let
+                result = Channel.hslToRgb { hue = 360.0, saturation = 1.0, lightness = 0.5, alpha = 1.0 }
+            in
+            Expect.all
+                [ \c -> Expect.within (Expect.Absolute 0.001) c.red 1.0
+                , \c -> Expect.within (Expect.Absolute 0.001) c.green 0.0
+                , \c -> Expect.within (Expect.Absolute 0.001) c.blue 0.0
+                ]
+                result
+        , test "hexToColor parses 8-digit hex with alpha" <| \_ ->
+            Expect.equal
+                (Maybe.map (\c -> Channel.colorToCssRgba c) (Channel.hexToColor "#ff000080"))
+                (Just "rgba(255,0,0,0.5019607843137255)")
+        , test "colorToCssRgba clamps out-of-range channels" <| \_ ->
+            Expect.equal
+                (Channel.colorToCssRgba { red = 1.5, green = -0.2, blue = 0.0, alpha = 1.0 })
+                "rgb(255,0,0)"
         ]

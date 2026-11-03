@@ -14,6 +14,7 @@ main =
         [ initTests
         , updateTests
         , colorParsingTests
+        , alphaDisplayTests
         , viewTests
         , simpleTests
         ]
@@ -186,6 +187,124 @@ colorParsingTests =
 
                 _ ->
                     Expect.fail "Expected green color via hex fallback"
+        , submitParses ColorField.Hex "00ff00" green
+        , submitParses ColorField.Hex "  #00FF00  " green
+        , submitParses ColorField.Hex "rgb(0 255 0)" green
+        , submitParses ColorField.Rgb "rgb(0 255 0 / 50%)" { green | alpha = 0.5 }
+        , submitParses ColorField.Rgb "rgba(0, 255, 0, 0.5)" { green | alpha = 0.5 }
+        , submitParses ColorField.Rgb "rgb(0%, 100%, 0%)" green
+        , submitParses ColorField.Hsl "hsl(120deg 100% 50%)" green
+        , submitParses ColorField.Hsl "hsla(120, 100%, 50%, 0.5)" { green | alpha = 0.5 }
+        , submitParses ColorField.Hsl "hsl(0.3333turn 100 50)" green
+        , submitParses ColorField.Hex "lime" green
+        , submitParses ColorField.Rgb "Lime" green
+        , submitParses ColorField.Hex "transparent" { red = 0.0, green = 0.0, blue = 0.0, alpha = 0.0 }
+        , submitParses ColorField.Rgb "rgb(0, 300, 0)" green
+        , submitRejects ColorField.Rgb "rgb(0, 255)"
+        , submitRejects ColorField.Rgb "rgb(0, 255 0)"
+        , submitRejects ColorField.Hsl "hsl(120, 100, 50)"
+        , submitRejects ColorField.Hex "#00ff0"
+        , submitRejects ColorField.Hex "blurple"
+        , test "accepted input is re-displayed in the field's format" <| \_ ->
+            let
+                rgbConfig = { sampleConfig | format = ColorField.Rgb }
+                state = ColorField.init { color = red, format = ColorField.Rgb }
+                ( setState, _ ) = ColorField.update rgbConfig (ColorField.SetInput "hsl(120 100% 50%)") state
+                ( submitted, _ ) = ColorField.update rgbConfig ColorField.Submit setState
+            in
+            Expect.equal "rgb(0, 255, 0)" (ColorField.inputValue submitted)
+        ]
+
+
+green : Channel.Color
+green =
+    { red = 0.0, green = 1.0, blue = 0.0, alpha = 1.0 }
+
+
+submitOutMsg : ColorField.ColorFormat -> String -> Maybe ColorField.OutMsg
+submitOutMsg format input =
+    let
+        config = { sampleConfig | format = format }
+        state = ColorField.init { color = red, format = format }
+        ( setState, _ ) = ColorField.update config (ColorField.SetInput input) state
+        ( _, outMsg ) = ColorField.update config ColorField.Submit setState
+    in
+    outMsg
+
+
+submitParses : ColorField.ColorFormat -> String -> Channel.Color -> Test
+submitParses format input expected =
+    test ("accepts " ++ input) <| \_ ->
+        case submitOutMsg format input of
+            Just (ColorField.ColorChanged c) ->
+                Expect.all
+                    [ \_ -> Expect.within (Expect.Absolute 0.01) expected.red c.red
+                    , \_ -> Expect.within (Expect.Absolute 0.01) expected.green c.green
+                    , \_ -> Expect.within (Expect.Absolute 0.01) expected.blue c.blue
+                    , \_ -> Expect.within (Expect.Absolute 0.01) expected.alpha c.alpha
+                    ]
+                    ()
+
+            _ ->
+                Expect.fail ("Expected ColorChanged for " ++ input)
+
+
+submitRejects : ColorField.ColorFormat -> String -> Test
+submitRejects format input =
+    test ("rejects " ++ input) <| \_ ->
+        Expect.equal (Just (ColorField.InputInvalid input)) (submitOutMsg format input)
+
+
+halfRed : Channel.Color
+halfRed =
+    { red = 1.0, green = 0.0, blue = 0.0, alpha = 0.5 }
+
+
+{-| Blur right after init (focus then tab away without typing): the color
+the field emits must be the color it was given, alpha included. -}
+blurAlpha : ColorField.ColorFormat -> Maybe Float
+blurAlpha format =
+    let
+        cfg = { sampleConfig | color = halfRed, format = format }
+        state = ColorField.init { color = halfRed, format = format }
+        ( _, outMsg ) = ColorField.update cfg ColorField.Blur state
+    in
+    case outMsg of
+        Just (ColorField.ColorChanged c) ->
+            Just c.alpha
+
+        _ ->
+            Nothing
+
+
+alphaDisplayTests : Test
+alphaDisplayTests =
+    describe "translucent colors keep alpha in the displayed text"
+        [ test "Hex shows #rrggbbaa" <| \_ ->
+            Expect.equal "#ff000080" (ColorField.inputValue (ColorField.init { color = halfRed, format = ColorField.Hex }))
+        , test "Rgb shows rgba()" <| \_ ->
+            Expect.equal "rgba(255, 0, 0, 0.5)" (ColorField.inputValue (ColorField.init { color = halfRed, format = ColorField.Rgb }))
+        , test "Hsl shows hsla()" <| \_ ->
+            Expect.equal "hsla(0, 100%, 50%, 0.5)" (ColorField.inputValue (ColorField.init { color = halfRed, format = ColorField.Hsl }))
+        , test "alpha is rounded to three decimals" <| \_ ->
+            Expect.equal "rgba(255, 0, 0, 0.333)"
+                (ColorField.inputValue (ColorField.init { color = { halfRed | alpha = 1.0 / 3.0 }, format = ColorField.Rgb }))
+        , test "opaque colors keep the short form" <| \_ ->
+            Expect.equal "rgb(255, 0, 0)" (ColorField.inputValue (ColorField.init { color = red, format = ColorField.Rgb }))
+        , test "Blur without editing keeps alpha (Hex)" <| \_ ->
+            Expect.equal (Just True) (Maybe.map (\a -> abs (a - 0.5) < 0.01) (blurAlpha ColorField.Hex))
+        , test "Blur without editing keeps alpha (Rgb)" <| \_ ->
+            Expect.equal (Just True) (Maybe.map (\a -> abs (a - 0.5) < 0.001) (blurAlpha ColorField.Rgb))
+        , test "Blur without editing keeps alpha (Hsl)" <| \_ ->
+            Expect.equal (Just True) (Maybe.map (\a -> abs (a - 0.5) < 0.001) (blurAlpha ColorField.Hsl))
+        , test "Submit of a translucent value re-displays it with alpha" <| \_ ->
+            let
+                rgbConfig = { sampleConfig | format = ColorField.Rgb }
+                state = ColorField.init { color = red, format = ColorField.Rgb }
+                ( setState, _ ) = ColorField.update rgbConfig (ColorField.SetInput "rgb(0 255 0 / 25%)") state
+                ( newState, _ ) = ColorField.update rgbConfig ColorField.Submit setState
+            in
+            Expect.equal "rgba(0, 255, 0, 0.25)" (ColorField.inputValue newState)
         ]
 
 

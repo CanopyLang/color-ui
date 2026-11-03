@@ -184,6 +184,20 @@ compositeTests =
                 ( _, outMsg ) = ColorPicker.update sampleConfig (ColorPicker.FieldMsg ColorField.Submit) setInput
             in
             Expect.equal outMsg Nothing
+        , test "tabbing through the field keeps a translucent alpha" <| \_ ->
+            let
+                state = ColorPicker.init { color = { red | alpha = 0.4 } }
+                ( focused, _ ) = ColorPicker.update sampleConfig (ColorPicker.FieldMsg ColorField.Focus) state
+                ( blurred, _ ) = ColorPicker.update sampleConfig (ColorPicker.FieldMsg ColorField.Blur) focused
+            in
+            Expect.within (Expect.Absolute 0.005) 0.4 (ColorPicker.color blurred).alpha
+        , test "alpha slider change keeps alpha through a field blur" <| \_ ->
+            let
+                state = ColorPicker.init { color = red }
+                ( faded, _ ) = ColorPicker.update sampleConfig (ColorPicker.AlphaSliderMsg (ColorSlider.UpdateValue 0.3)) state
+                ( blurred, _ ) = ColorPicker.update sampleConfig (ColorPicker.FieldMsg ColorField.Blur) faded
+            in
+            Expect.within (Expect.Absolute 0.005) 0.3 (ColorPicker.color blurred).alpha
         ]
 
 

@@ -10,11 +10,13 @@ module ColorUi.ColorField exposing
     , simpleHtmlAttributes
     )
 
-{-| Accessible text input for hex/rgb/hsl color strings.
+{-| Accessible text input for CSS color strings.
 
-Provides a text field that accepts color values in various formats
-and validates them on submit. Supports preview rendering and format
-switching between Hex, RGB, and HSL notations.
+Provides a text field that accepts any CSS color value (hex, `rgb()`,
+`rgba()`, `hsl()`, `hsla()` in legacy or modern syntax, named colors,
+`transparent`; parsed by canopy/color's `Color.Names.fromCssString`) and
+validates it on submit or blur. The `ColorFormat` (Hex, RGB or HSL) selects
+how the accepted color is displayed; it does not restrict what can be typed.
 
 # State
 @docs State, Msg, OutMsg
@@ -34,6 +36,8 @@ switching between Hex, RGB, and HSL notations.
 -}
 
 import Basics exposing (..)
+import Color
+import Color.Names
 import Html
 import Html.Attributes as Attr
 import Html.Events as Events
@@ -73,7 +77,8 @@ type OutMsg
     | InputInvalid String
 
 
-{-| Supported color input formats. -}
+{-| The notation the field displays the current color in. Input is
+accepted in any CSS notation regardless of this setting. -}
 type ColorFormat
     = Hex
     | Rgb
@@ -124,7 +129,7 @@ update config msg (State state) =
 
         Submit ->
             let
-                parsed = parseInput config.format state.inputValue
+                parsed = parseInput state.inputValue
             in
             case parsed of
                 Just color ->
@@ -147,7 +152,7 @@ update config msg (State state) =
 
         Blur ->
             let
-                parsed = parseInput config.format state.inputValue
+                parsed = parseInput state.inputValue
             in
             case parsed of
                 Just color ->
@@ -239,12 +244,29 @@ matchFieldKey toMsg keyCode =
 -- FORMAT / PARSE
 
 
-{-| Format a color into the string representation for the given format. -}
+{-| Format a color into the string representation for the given format.
+
+Opaque colors use the short forms (`#rrggbb`, `rgb(r, g, b)`,
+`hsl(h, s%, l%)`). A translucent color keeps its alpha in the text
+(`#rrggbbaa`, `rgba(r, g, b, a)`, `hsla(h, s%, l%, a)`), so that the
+displayed value parses back to the same color: otherwise a Blur that
+re-parses the displayed text would silently reset alpha to 1. -}
 formatColor : ColorFormat -> Color -> String
 formatColor format color =
+    let
+        opaque =
+            color.alpha >= 1.0
+
+        alphaText =
+            formatAlpha color.alpha
+    in
     case format of
         Hex ->
-            Channel.colorToHex color
+            if opaque then
+                Channel.colorToHex color
+
+            else
+                Color.toHexWithAlpha (Color.fromRgba color)
 
         Rgb ->
             let
@@ -252,7 +274,11 @@ formatColor format color =
                 g = String.fromInt (Basics.round (color.green * 255.0))
                 b = String.fromInt (Basics.round (color.blue * 255.0))
             in
-            "rgb(" ++ r ++ ", " ++ g ++ ", " ++ b ++ ")"
+            if opaque then
+                "rgb(" ++ r ++ ", " ++ g ++ ", " ++ b ++ ")"
+
+            else
+                "rgba(" ++ r ++ ", " ++ g ++ ", " ++ b ++ ", " ++ alphaText ++ ")"
 
         Hsl ->
             let
@@ -261,100 +287,40 @@ formatColor format color =
                 s = String.fromInt (Basics.round (hslC.saturation * 100.0))
                 l = String.fromInt (Basics.round (hslC.lightness * 100.0))
             in
-            "hsl(" ++ h ++ ", " ++ s ++ "%, " ++ l ++ "%)"
+            if opaque then
+                "hsl(" ++ h ++ ", " ++ s ++ "%, " ++ l ++ "%)"
+
+            else
+                "hsla(" ++ h ++ ", " ++ s ++ "%, " ++ l ++ "%, " ++ alphaText ++ ")"
 
 
-{-| Parse a color string in the given format. Falls back to hex parsing
-for all formats since hex is commonly entered regardless of mode. -}
-parseInput : ColorFormat -> String -> Maybe Color
-parseInput format str =
-    case format of
-        Hex ->
-            Channel.hexToColor (String.trim str)
-
-        Rgb ->
-            parseRgbString (String.trim str)
-                |> orElse (\_ -> Channel.hexToColor (String.trim str))
-
-        Hsl ->
-            parseHslString (String.trim str)
-                |> orElse (\_ -> Channel.hexToColor (String.trim str))
+{-| Alpha rounded to three decimals: enough to recover any 8-bit alpha
+(steps of 1/255) and short enough to read. -}
+formatAlpha : Float -> String
+formatAlpha a =
+    String.fromFloat (toFloat (Basics.round (clamp 0.0 1.0 a * 1000.0)) / 1000.0)
 
 
-{-| Try an alternative if the first result is Nothing. -}
-orElse : (() -> Maybe a) -> Maybe a -> Maybe a
-orElse fallback primary =
-    case primary of
-        Just val ->
-            Just val
+{-| Parse the user's input. Every format accepts every CSS colour, since
+people paste whatever they have regardless of the display mode: hex with
+or without `#`, `rgb()`/`rgba()` and `hsl()`/`hsla()` in legacy comma or
+modern space syntax, named colours and `transparent`. The format only
+controls how the accepted colour is displayed afterwards.
+
+Parsing is canopy/color's `Color.Names.fromCssString` (CSS Color 4), with
+`Color.fromHex` as a fallback for hex typed without the `#`. -}
+parseInput : String -> Maybe Color
+parseInput str =
+    let
+        trimmed =
+            String.trim str
+    in
+    case Color.Names.fromCssString trimmed of
+        Just c ->
+            Just (Color.toRgba c)
 
         Nothing ->
-            fallback ()
-
-
-{-| Parse an "rgb(R, G, B)" string where R, G, B are 0-255 integers. -}
-parseRgbString : String -> Maybe Color
-parseRgbString str =
-    let
-        inner =
-            str
-                |> String.replace "rgb(" ""
-                |> String.replace ")" ""
-                |> String.trim
-
-        parts =
-            String.split "," inner
-                |> List.map String.trim
-                |> List.filterMap String.toInt
-    in
-    case parts of
-        [ r, g, b ] ->
-            if r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255 then
-                Just
-                    { red = toFloat r / 255.0
-                    , green = toFloat g / 255.0
-                    , blue = toFloat b / 255.0
-                    , alpha = 1.0
-                    }
-            else
-                Nothing
-
-        _ ->
-            Nothing
-
-
-{-| Parse an "hsl(H, S%, L%)" string where H is 0-360, S and L are 0-100. -}
-parseHslString : String -> Maybe Color
-parseHslString str =
-    let
-        inner =
-            str
-                |> String.replace "hsl(" ""
-                |> String.replace ")" ""
-                |> String.replace "%" ""
-                |> String.trim
-
-        parts =
-            String.split "," inner
-                |> List.map String.trim
-                |> List.filterMap String.toInt
-    in
-    case parts of
-        [ h, s, l ] ->
-            if h >= 0 && h <= 360 && s >= 0 && s <= 100 && l >= 0 && l <= 100 then
-                Just
-                    (Channel.hslToRgb
-                        { hue = toFloat h
-                        , saturation = toFloat s / 100.0
-                        , lightness = toFloat l / 100.0
-                        , alpha = 1.0
-                        }
-                    )
-            else
-                Nothing
-
-        _ ->
-            Nothing
+            Maybe.map Color.toRgba (Color.fromHex trimmed)
 
 
 -- BUILDER API

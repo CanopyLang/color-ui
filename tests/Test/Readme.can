@@ -1,0 +1,106 @@
+module Test.Readme exposing (main)
+
+{-| Keeps the README's Quick Start honest: the block between the markers
+below is copied verbatim from README.md ("## Quick Start"). If this file
+stops compiling or its tests fail, the README is wrong. -}
+
+import Basics exposing (..)
+import Expect
+import Maybe exposing (Maybe(..))
+import Test exposing (Test, describe, test)
+import ColorUi.ColorField
+
+-- README QUICK START BEGIN
+import Color
+import ColorUi.ColorPicker as ColorPicker
+import Html exposing (Html)
+
+
+type alias Model =
+    { picker : ColorPicker.State
+    , color : Color.Color
+    }
+
+
+type Msg
+    = PickerMsg ColorPicker.Msg
+
+
+pickerConfig : ColorPicker.Config
+pickerConfig =
+    { id = "brand-color", showAlpha = True, showField = True }
+
+
+init : Model
+init =
+    let
+        start =
+            Color.hslDeg 216 0.8 0.5
+    in
+    { picker = ColorPicker.init { color = Color.toRgba start }
+    , color = start
+    }
+
+
+update : Msg -> Model -> Model
+update msg model =
+    case msg of
+        PickerMsg pickerMsg ->
+            let
+                ( picker, outMsg ) =
+                    ColorPicker.update pickerConfig pickerMsg model.picker
+            in
+            case outMsg of
+                Just (ColorPicker.ColorChanged rgba) ->
+                    { model | picker = picker, color = Color.fromRgba rgba }
+
+                Nothing ->
+                    { model | picker = picker }
+
+
+subscriptions : Model -> Sub Msg
+subscriptions model =
+    ColorPicker.subscriptions pickerConfig PickerMsg model.picker
+
+
+view : Model -> Html Msg
+view model =
+    ColorPicker.simple pickerConfig.id
+        [ ColorPicker.simpleOnMsg PickerMsg
+        , ColorPicker.simpleShowAlpha pickerConfig.showAlpha
+        , ColorPicker.simpleShowField pickerConfig.showField
+        ]
+        model.picker
+-- README QUICK START END
+
+
+main : Test
+main =
+    describe "README Quick Start"
+        [ test "init stores the start color" <| \_ ->
+            Expect.equal (Color.toHex (Color.hslDeg 216 0.8 0.5)) (Color.toHex init.color)
+        , test "init seeds the picker with the same color" <| \_ ->
+            Expect.equal (Color.toHex init.color) (Color.toHex (Color.fromRgba (ColorPicker.color init.picker)))
+        , test "a ColorChanged out-message updates the model color" <| \_ ->
+            let
+                updated =
+                    update (PickerMsg (ColorPicker.FieldMsg (ColorUi.ColorField.SetInput "rgb(255 99 71)")))
+                        init
+                        |> update (PickerMsg (ColorPicker.FieldMsg ColorUi.ColorField.Submit))
+            in
+            Expect.equal "#ff6347" (Color.toHex updated.color)
+        , test "invalid field input leaves the color alone" <| \_ ->
+            let
+                updated =
+                    update (PickerMsg (ColorPicker.FieldMsg (ColorUi.ColorField.SetInput "nope")))
+                        init
+                        |> update (PickerMsg (ColorPicker.FieldMsg ColorUi.ColorField.Submit))
+            in
+            Expect.equal (Color.toHex init.color) (Color.toHex updated.color)
+        , test "view renders" <| \_ ->
+            let
+                _ =
+                    ( view init, subscriptions init )
+            in
+            Expect.pass
+        ]
